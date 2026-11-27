@@ -32,7 +32,7 @@ object PublishText {
         val rawTitles = listOf(
             "$keyword: $name$num em ação ${emojis[0]}${emojis[1]}",
             "$keyword com $name — acompanhe a evolução ${emojis[0]}${emojis[2]}",
-            "$mod: $name$num, olho no lance ${emojis[1]}${emojis[3]}",
+            "$keyword em destaque: $name$num ${emojis[1]}${emojis[3]}",
         )
         val titles = rawTitles.map { clamp(it, 90) }
 
@@ -41,10 +41,11 @@ object PublishText {
         val handles = i.socials.filter { it.isNotBlank() }
         val follow = if (handles.isNotEmpty()) " Siga: ${handles.joinToString(" | ")}." else ""
         val tagBase = listOf(name.replace(" ", ""), "R21", mod.replace(" ", ""), "futebolbase", "evolucao", "treino")
+        val np = if (i.number.isNotBlank()) " (${i.number.removePrefix("#")})" else ""
         val d = listOf(
-            "$name$num em ação.$where $ev$follow\n#${tagBase[0]} #${tagBase[2]}",
+            "$name$np em ação.$where $ev$follow\n#${tagBase[0]} #${tagBase[2]}",
             "Mais um registro da evolução de $name.$where $ev$follow\n#${tagBase[1]} #${tagBase[4]}",
-            "Confira $name$num em $mod.$where $ev$follow\n#${tagBase[3]} #${tagBase[5]}",
+            "Confira $name$np em $mod.$where $ev$follow\n#${tagBase[3]} #${tagBase[5]}",
         ).map { it.replace("  ", " ").replace(" \n", "\n") }
 
         val tags = (listOf(name, "R21", mod, keyword, "futebol", "futsal", "treino", "evolução", "categoria de base", "jogador", "highlights", "esporte") + (if (club.isNotBlank()) listOf(club) else emptyList()))

@@ -23,8 +23,8 @@ class FramingPlan(
     val followZoom: Float = 1.25f,
 ) {
     private val srcAspect = info.aspect
-    private val follow: FloatArray? = if (mode == Framing.FOLLOW && track != null) buildFollowPath(track) else null
     private val pathStepUs = 100_000L
+    private val follow: FloatArray? = if (mode == Framing.FOLLOW && track != null) buildFollowPath(track) else null
 
     private fun fitOrCropSize(crop: Boolean, zoom: Float): Pair<Float, Float> {
         // largura/altura da região em pixels de fonte, com razão = outAspect

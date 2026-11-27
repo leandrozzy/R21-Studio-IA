@@ -57,5 +57,6 @@ dependencies {
     implementation(libs.datastore)
     implementation(libs.coroutines.android)
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303")
     testImplementation(libs.coroutines.test)
 }
