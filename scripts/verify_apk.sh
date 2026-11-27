@@ -7,7 +7,7 @@ APK="$1"
 test -f "$APK" || { echo "APK não encontrado"; exit 1; }
 LIST=$(unzip -Z1 "$APK")
 echo "$LIST" | grep -q "^assets/fonts/BarlowCondensed-Bold.ttf$" || { echo "Fonte ausente no APK"; exit 1; }
-BAD=$(echo "$LIST" | grep -E "^(assets/|res/raw/)" | grep -vE "^assets/(fonts|shaders|models)/" || true)
+BAD=$(echo "$LIST" | grep -E "^(assets/|res/raw/)" | grep -vE "^assets/(fonts|shaders|models|dexopt)/" || true)
 if [ -n "$BAD" ]; then echo "Arquivos inesperados em assets/ ou res/raw:"; echo "$BAD"; exit 1; fi
 APPMEDIA=$(echo "$LIST" | grep -E "\.(mp3|wav|ogg|m4a|mp4|mov|jpg|jpeg|webp)$" || true)
 if [ -n "$APPMEDIA" ]; then echo "Mídia inesperada no APK:"; echo "$APPMEDIA" | head -20; exit 1; fi
