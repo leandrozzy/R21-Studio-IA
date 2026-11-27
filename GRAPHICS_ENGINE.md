@@ -1,0 +1,3 @@
+# Motor gráfico
+100% Canvas/Paint/Path/gradientes: 12 indicadores, 8 marcadores de pés, 10 tarjas (3 animações de entrada), 8 aberturas, 6 encerramentos, fundos esportivos (campo/quadra/grade, faixas, partículas determinísticas, vinheta), textos com contorno/sombra e 4 animações, monograma por nome/número, paletas editáveis. Fonte: Barlow Condensed (OFL) em `assets/fonts`, fallback `sans-serif-condensed`.
+`SceneRenderer` usa coordenadas normalizadas + `FramingPlan`, zonas seguras 9:16, auto-ajuste/quebra de texto (acentos PT-BR), evita cobrir o atleta (tarja sobe), limita o indicador à tela. Não há PNG/JPG no APK além de ícones de bibliotecas.

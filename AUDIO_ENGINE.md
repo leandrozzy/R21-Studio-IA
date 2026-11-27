@@ -1,0 +1,2 @@
+# Motor de áudio
+`Synth`: osciladores, envelopes, ruído determinístico, bumbo/caixa/chimbal/baixo/pluck/pad; 4 estilos (energético 128 bpm, cinematográfico 90, hip-hop instrumental 92, minimalista 100) originais; efeitos whoosh/impacto/clique/riser/acorde de comemoração. Mix estéreo com limitador `tanh` (sem clipping), fade nas pontas, ducking nos lances. Saída WAV PCM16 → o Transformer mixa com o áudio original e codifica AAC. Qualidade modesta (síntese simples), documentada: não é música generativa de estúdio.

@@ -1,0 +1,3 @@
+# Modelos de IA
+**Nenhum modelo de rede neural é embutido nesta versão.** Não foi possível verificar, neste ambiente, pesos com licença de redistribuição, checksums e compatibilidade de operadores no Android; por regra do projeto não assumimos modelos por nome. O rastreamento usa o algoritmo clássico descrito em TRACKING_ENGINE.md (correspondência NCC + aparência + filtro). A seleção do atleta é manual (toque/caixa); **detecção automática de pessoas não está implementada**.
+Caminho futuro: detector leve (LiteRT/ONNX Runtime Mobile) + tracker siamês, com `scripts/` de conversão/verificação no CI, fonte/versão/checksum/licença aqui documentados antes de qualquer inclusão.
