@@ -4,6 +4,9 @@ name: Gerar chave de assinatura (rodar UMA vez)
 # A chave nunca é commitada. Depois de copiar, APAGUE esta execução (Actions -> ... -> Delete workflow run).
 on:
   workflow_dispatch:
+  push:
+    branches: [desenvolvimento]
+    paths: ['.github/keygen-trigger.txt']
 
 jobs:
   keygen:
