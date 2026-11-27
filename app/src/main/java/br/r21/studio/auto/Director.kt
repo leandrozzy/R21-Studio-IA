@@ -66,7 +66,6 @@ object Director {
             chosen.add(m); total += len
         }
         if (chosen.isEmpty() || total < 2.5f) return null
-        if (total < s.targetMinSec) warnings.add("O vídeo tem ${total.toInt()} s porque é o que há de lances do atleta; nada foi inventado para preencher.")
         // 2) ordem narrativa: gancho (melhor), progressão, clímax (~70%), encerramento
         val ordered: List<Moment> = if (kind == OutKind.COMPLETO) chosen else narrative(chosen)
         // 3) segmentos
@@ -129,7 +128,8 @@ object Director {
         return if (v > 0.5f) EditStyle.DINAMICO else EditStyle.PROFISSIONAL
     }
 
-    private fun segLen(m: Moment, style: EditStyle): Float = ((m.durUs / 1e6f)).coerceIn(style.minSeg, style.maxSeg)
+    /** O lance inteiro entra (sem teto por estilo): o tamanho do vídeo depende dos lances. */
+    private fun segLen(m: Moment, style: EditStyle): Float = (m.durUs / 1e6f).coerceIn(style.minSeg, 45f)
 
     private fun narrative(c: List<Moment>): List<Moment> {
         if (c.size <= 2) return c.sortedByDescending { it.score }
@@ -149,15 +149,8 @@ object Director {
         return t / 1e6f + idx
     }
 
-    /** Limites do corte: contexto antes/depois, sem passar dos limites do vídeo, tamanho conforme o estilo. */
-    private fun bounds(m: Moment, v: VideoMeta, style: EditStyle): Pair<Long, Long> {
-        val len = (segLen(m, style) * 1e6f).toLong()
-        var a = m.startUs; var b = m.endUs
-        if (b - a > len) { // centra no pico mantendo mais contexto antes (preparação) que depois
-            a = (m.peakUs - (len * 0.58f).toLong()).coerceAtLeast(m.startUs); b = (a + len).coerceAtMost(m.endUs); a = (b - len).coerceAtLeast(m.startUs)
-        }
-        return Pair(a.coerceAtLeast(0), b.coerceAtMost(v.durationUs))
-    }
+    /** Limites do corte = o lance inteiro (já com contexto antes/depois), sem passar dos limites do vídeo. */
+    private fun bounds(m: Moment, v: VideoMeta, style: EditStyle): Pair<Long, Long> = Pair(m.startUs.coerceAtLeast(0), m.endUs.coerceAtMost(v.durationUs))
 
     /** Rótulo na tela só com confiança alta; nunca "gol"; sem rótulo é o padrão (neutro). */
     fun onScreenLabel(m: Moment): String = if (m.type.autoSuggest && m.type != MomentType.NAO_CLASSIFICADA && m.typeConf >= 0.7f) m.type.label.uppercase() else ""

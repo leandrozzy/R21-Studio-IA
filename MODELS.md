@@ -8,3 +8,6 @@
 - Pré/pós-processamento validado: caixas do Kotlin ≈ caixas do ONNX Runtime/Python em captura real (testes locais; fixture não versionada por conter imagem de menor).
 - Limitações: pessoas muito pequenas/distantes podem não ser detectadas; bola (≈10–20 px) é detectada de forma irregular — por isso só reforça evidência, nunca decide sozinha; classes de lance (passe, desarme, gol…) **não** existem no modelo.
 - Rastreamento (`TargetTracker`) não usa rede neural própria: associação por detecção + aparência do uniforme + NCC + movimento global.
+
+## Avaliados e NÃO adotados
+- **OSNet (reidentificação de pessoas, MIT; Qualcomm AI Hub, ONNX float 256×128 → embedding 512)**: testado em recortes reais do usuário (mesmo menino entre 3 quadros × técnico × outros). Semelhança do mesmo atleta 0,67–0,83, mas o técnico chegou a 0,73 contra ele — pior que o descritor de matiz atual (mesmo atleta 0,54–0,76 × outros ≤ 0,41). Sem conjunto anotado de colegas de camisa igual, não há evidência de ganho; **não embarcado**.

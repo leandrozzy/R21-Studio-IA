@@ -208,7 +208,7 @@ object PlanRenderer {
             .setEnableFallback(true).build()
         spec.outFile.parentFile?.mkdirs(); if (spec.outFile.exists()) spec.outFile.delete()
         val res = try { Exporter.runTransformer(ctx, comp, enc, vMime, spec.outFile) { p -> onProgress(0.05f + 0.95f * p, "Renderizando") } } finally { try { wav.delete() } catch (_: Exception) {} }
-        return RenderOutcome(res.width, res.height, res.durationMs, spec.outFile.length(), note.trim(), audio.first, audio.second, totalOut)
+        return RenderOutcome(outW, outH, res.durationMs, spec.outFile.length(), note.trim(), audio.first, audio.second, totalOut)
     }
 
     /** Mixagem em janelas (memória limitada). Retorna (pico, fração com ducking). */

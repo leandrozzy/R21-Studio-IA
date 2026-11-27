@@ -114,6 +114,16 @@ class MomentTest {
         assertEquals("", Director.onScreenLabel(m.first()))
     }
 
+    @Test fun momentIsTheWholeActionTrimmedOfIdleLeadInAndKeepsAfterContext() {
+        // parado até 8 s, corre de 8 a 14 s, parado depois; visível o tempo todo (vídeo de 30 s)
+        val tr = track(30_000_000) { t -> val s = t / 1e6f; box(if (s < 8) 0.2f else if (s < 14) 0.2f + (s - 8) / 6f * 0.6f else 0.8f) }
+        val m = MomentDetector.detect(VideoSignals(1, 30_000_000, 1.78f, tr)).first()
+        println("lance ${m.startUs / 1e6f}..${m.endUs / 1e6f}")
+        assertTrue("não pega o início parado (${m.startUs / 1e6f})", m.startUs >= 5_500_000L)
+        assertTrue("pega a ação inteira (${m.startUs / 1e6f}..${m.endUs / 1e6f})", m.startUs <= 7_000_000L && m.endUs >= 14_500_000L)
+        assertTrue("não leva o resto parado (${m.endUs / 1e6f})", m.endUs <= 18_000_000L)
+    }
+
     @Test fun neverCreatesMomentsWhereAthleteIsNotVisible() {
         val tr = track(10_000_000) { null }
         assertTrue(MomentDetector.detect(VideoSignals(1, 10_000_000, 0.5625f, tr)).isEmpty())

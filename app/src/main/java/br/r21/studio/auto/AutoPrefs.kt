@@ -14,7 +14,7 @@ private val Context.autoStore by preferencesDataStore("r21_auto_prefs")
 
 /** Configuração persistente do Editor Autônomo (feita uma vez; sobrevive a reinícios). */
 data class AutoSettings(
-    val style: String = "AUTOMATICO", val outputs: String = "SHORT", val targetMinSec: Float = 15f, val targetMaxSec: Float = 45f,
+    val style: String = "AUTOMATICO", val outputs: String = "SHORT", val targetMinSec: Float = 0f, val targetMaxSec: Float = 59f,
     val musicEnabled: Boolean = true, val preserveAmbient: Boolean = true, val slowmo: Boolean = true,
     val introUri: String = "", val outroUri: String = "", val introMode: String = "auto", val outroMode: String = "auto",
     val quality: String = "AUTOMATICA", val resolutionH: Int = 1920, val athleteName: String = "Rodrigo R21", val number: String = "21",

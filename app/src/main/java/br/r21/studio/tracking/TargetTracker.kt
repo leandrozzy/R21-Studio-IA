@@ -177,8 +177,9 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
         for (d in dets) {
             val p = toPx(d.box)
             val dcx = (p[0] + p[2]) / 2; val dcy = (p[1] + p[3]) / 2
-            val h = p[3] - p[1]
-            if (h < 8f) continue
+            val h = p[3] - p[1]; val wd = p[2] - p[0]
+            // só pessoas plausíveis: em pé (altura/largura 1,25–5), tamanho mínimo e confiança do detector
+            if (h < max(8f, fh * 0.04f) || wd <= 1f || h / wd < 1.25f || h / wd > 5f || d.score < (if (lost) 0.45f else 0.33f)) { inc("descartados por forma/confiança"); continue }
             val cand = Appearance.from(f, p[0], p[1], p[2], p[3])
             val app = refs.maxOf { it.similarity(cand) }; val torso = refs.maxOf { it.torsoSim(cand) }
             val dist = sqrt((dcx - prior[0]) * (dcx - prior[0]) + (dcy - prior[1]) * (dcy - prior[1]))

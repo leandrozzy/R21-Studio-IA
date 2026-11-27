@@ -81,40 +81,63 @@ object MomentDetector {
             val dirChg = directionChange(ws, i)
             act[i] = 0.45f * sp + 0.2f * w.ballNear + 0.1f * dirChg + 0.35f * max(w.ballKick, w.ballAway)
         }
-        // picos
-        val minSep = (cfg.minSepSec / cfg.windowSec).toInt()
-        val peaks = ArrayList<Int>()
-        val order = (0 until n).sortedByDescending { act[it] }
-        for (i in order) {
-            if (act[i] < cfg.minScore) break
-            if (peaks.none { abs(it - i) < minSep }) peaks.add(i)
-        }
+        // lances = trechos contínuos de presença (lacunas ≤ 1,5 s), aparados do que é parado no começo/fim e com margem de contexto
+        val gapMax = (1.5f / (step / 1e6f)).toInt()
         val cuts = sig.track.cutsUs
         val moments = ArrayList<Moment>()
-        for (pk in peaks.sorted()) {
-            val peak = ws[pk].t
-            var s = max(0L, peak - (cfg.preSec * 1e6f).toLong()); var e = min(sig.durationUs, peak + (cfg.postSec * 1e6f).toLong())
-            // não atravessa cortes de cena
-            cuts.filter { it in s..peak }.maxOrNull()?.let { s = it }
-            cuts.filter { it in peak..e }.minOrNull()?.let { e = it }
-            if (e - s < 1_500_000) continue
-            val i0 = (s / step).toInt(); val i1 = (e / step).toInt().coerceAtMost(n - 1)
-            var vis = 0f; var cf = 0f; var cnt = 0; var ball = 0f; var kick = 0f; var away = 0f; var dirs = 0f; var spMax = 0f; var spMean = 0f; var near = 0f; val sps = ArrayList<Float>()
-            for (i in i0..i1) { val w = ws[i]; cnt++; vis += w.vis; cf += w.conf; ball = max(ball, w.ballNear); kick = max(kick, w.ballKick); away = max(away, w.ballAway); dirs += directionChange(ws, i); spMax = max(spMax, w.speed); spMean += w.speed; near += w.ballNear; if (w.vis > 0) sps.add(w.speed) }
-            val presence = vis / cnt; if (presence < 0.7f) continue
-            val athleteConf = cf / max(1f, vis)
-            spMean /= cnt
-            val q = quality(sig, s, e)
-            val activity = act[pk]
-            sps.sort(); val p75 = if (sps.isEmpty()) 0f else sps[(sps.size * 0.75f).toInt().coerceAtMost(sps.size - 1)]
-            val (type, tconf, why) = classify(spMax, spMean, p75, near / cnt, dirs, kick, away, ball > 0f)
-            val typeBonus = if (type == MomentType.NAO_CLASSIFICADA) 0f else 0.5f * tconf
-            val occl = 1f - presence
-            val score = (0.30f * presence + 0.30f * activity + 0.15f * ball + 0.15f * q + 0.10f * typeBonus - 0.15f * occl).coerceIn(0f, 1f)
-            moments.add(Moment(sig.videoId, s, e, peak, type, tconf, athleteConf, q, score, why, ball > 0f))
+        var i = 0
+        while (i < n) {
+            if (ws[i].vis == 0f) { i++; continue }
+            var j = i; var gap = 0
+            while (j + 1 < n && (ws[j + 1].vis > 0f || gap < gapMax)) { if (ws[j + 1].vis > 0f) gap = 0 else gap++; j++ }
+            while (j > i && ws[j].vis == 0f) j--
+            val runS = ws[i].t; val runE = ws[j].t
+            if (runE - runS >= 2_500_000L) {
+                var peakIdx = i; for (k in i..j) if (act[k] > act[peakIdx]) peakIdx = k
+                val peakAct = act[peakIdx]
+                if (peakAct >= 0.08f) {
+                    val thr = max(0.08f, 0.22f * peakAct)
+                    var first = i; while (first < j && act[first] < thr) first++
+                    var last = j; while (last > first && act[last] < thr) last--
+                    var s0 = max(runS, ws[first].t - (cfg.preSec * 1e6f).toLong()); var e0 = min(runE, ws[last].t + (cfg.postSec * 1e6f).toLong())
+                    cuts.filter { it in s0..ws[peakIdx].t }.maxOrNull()?.let { s0 = it }
+                    cuts.filter { it in ws[peakIdx].t..e0 }.minOrNull()?.let { e0 = it }
+                    // lances muito longos são divididos no vale de atividade mais próximo do meio
+                    val parts = splitLong(ws, act, step, s0, e0, 40_000_000L)
+                    for ((ps, pe) in parts) buildMoment(sig, ws, act, step, ps, pe)?.let { moments.add(it) }
+                }
+            }
+            i = j + 1
         }
         if (moments.isEmpty()) moments.addAll(presenceMoments(sig, ws, act, step))
         return moments.sortedByDescending { it.score }
+    }
+
+    private fun splitLong(ws: List<W>, act: FloatArray, step: Long, s: Long, e: Long, maxLen: Long): List<Pair<Long, Long>> {
+        if (e - s <= maxLen) return listOf(Pair(s, e))
+        val mid = (s + e) / 2
+        var best = (mid / step).toInt(); var bv = Float.MAX_VALUE
+        for (k in ((mid - maxLen / 4) / step).toInt()..((mid + maxLen / 4) / step).toInt()) if (k in act.indices && act[k] < bv) { bv = act[k]; best = k }
+        val cut = best * step
+        return splitLong(ws, act, step, s, cut, maxLen) + splitLong(ws, act, step, cut, e, maxLen)
+    }
+
+    private fun buildMoment(sig: VideoSignals, ws: List<W>, act: FloatArray, step: Long, s: Long, e: Long): Moment? {
+        if (e - s < 2_000_000L) return null
+        val n = ws.size
+        val i0 = (s / step).toInt().coerceIn(0, n - 1); val i1 = (e / step).toInt().coerceIn(i0, n - 1)
+        var vis = 0f; var cf = 0f; var cnt = 0; var ball = 0f; var kick = 0f; var away = 0f; var dirs = 0f; var spMax = 0f; var spMean = 0f; var near = 0f; val sps = ArrayList<Float>()
+        var peakIdx = i0
+        for (k in i0..i1) { val w = ws[k]; cnt++; vis += w.vis; cf += w.conf; ball = max(ball, w.ballNear); kick = max(kick, w.ballKick); away = max(away, w.ballAway); dirs += directionChange(ws, k); spMax = max(spMax, w.speed); spMean += w.speed; near += w.ballNear; if (w.vis > 0) sps.add(w.speed); if (act[k] > act[peakIdx]) peakIdx = k }
+        val presence = vis / cnt
+        if (presence < 0.6f) return null
+        spMean /= cnt
+        sps.sort(); val p75 = if (sps.isEmpty()) 0f else sps[(sps.size * 0.75f).toInt().coerceAtMost(sps.size - 1)]
+        val (type, tconf, why) = classify(spMax, spMean, p75, near / cnt, dirs, kick, away, ball > 0f)
+        val q = quality(sig, s, e)
+        val typeBonus = if (type == MomentType.NAO_CLASSIFICADA) 0f else 0.5f * tconf
+        val score = (0.30f * presence + 0.30f * act[peakIdx] + 0.15f * ball + 0.15f * q + 0.10f * typeBonus - 0.15f * (1f - presence)).coerceIn(0f, 1f)
+        return Moment(sig.videoId, s, e, ws[peakIdx].t, type, tconf, cf / max(1f, vis), q, score, why, ball > 0f)
     }
 
     /**
