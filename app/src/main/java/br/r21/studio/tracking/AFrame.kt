@@ -1,0 +1,18 @@
+package br.r21.studio.tracking
+
+import br.r21.studio.domain.VideoInfo
+
+/**
+ * Quadro de análise reduzido, já "em pé". y: w*h; u,v: (w/2)*(h/2).
+ */
+class AFrame(val ptsUs: Long, val w: Int, val h: Int, val y: ByteArray, val u: ByteArray, val v: ByteArray) {
+    val cw get() = w / 2
+    val ch get() = h / 2
+}
+
+/** Fonte sequencial de quadros de análise (decodificador real no Android; sintética nos testes). */
+interface FrameSource {
+    val info: VideoInfo
+    /** Entrega quadros com PTS em [startUs, endUs] em ordem crescente. block retorna false para parar. */
+    fun frames(startUs: Long, endUs: Long, block: (AFrame) -> Boolean)
+}

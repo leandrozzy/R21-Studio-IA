@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.R21" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/r21_black</item>
+        <item name="android:statusBarColor">@color/r21_black</item>
+        <item name="android:navigationBarColor">@color/r21_black</item>
+    </style>
+</resources>

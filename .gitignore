@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+*.apk
+*.jks
+*.keystore
+.idea/
+captures/
+.cxx/
+*.mp4
+*.mov
