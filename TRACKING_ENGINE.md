@@ -15,3 +15,9 @@ Rastreador de **objeto único** guiado por **detector de pessoas** (YOLOX-tiny, 
 - **Outros jogadores** são acompanhados (trilhas simples) e uma detecção explicada pela trilha contínua de outro jogador não pode virar o alvo (colega de camisa igual cruzando o caminho). Teste sintético: 0 migrações e volta ao alvo certo.
 - **Vários pontos de seleção**: marque o jogador no início de cada corte; cada ponto rastreia para frente e para trás até o meio do caminho até o ponto vizinho (teste: 2 cortes, cobertura 197/200, IoU 0,99).
 - **Autônomo**: "Marcar atleta" por vídeo (pontos salvos só no aparelho) quando as referências de uniforme não combinam (ex.: outra luz/uniforme).
+
+## v3 — ByteTrack + galeria
+- **MultiTracker** (estilo ByteTrack, MIT, reimplementado): rastreia TODOS os jogadores com id próprio, associação em 2 etapas por IoU, compensação de câmera, trilhas confirmadas após 2 acertos. O alvo é uma trilha: outro jogador não "rouba" o alvo; se a trilha some, o app oculta e só reencontra por aparência com período de prova na MESMA trilha; a trilha antiga reaparecendo religa na hora.
+- **Galeria de embeddings (opcional)**: OSNet aprende o atleta dos cortes confirmados; usada como evidência extra ao reencontrar.
+- **Avaliação no aparelho** (Ajustes): leave-one-out com as suas marcações; mostra certos × pessoa errada × não achou, para cor e cor+IA.
+- **Não implementado**: pose (chute/pé exato), detector de bola treinado para futebol, leitura do número da camisa (os uniformes não têm).

@@ -41,6 +41,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -148,14 +149,19 @@ class ProcessWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             val src = MediaFrameSource(applicationContext, uri, info, analysisLong, stride)
             var last = 0L
             val detector = withContext(Dispatchers.Default) { Detectors.get(applicationContext) }
+            val useEmb = app.prefs.settings.first().embeddings
+            val emb = if (useEmb) withContext(Dispatchers.Default) { br.r21.studio.tracking.Embedders.get(applicationContext) } else null
+            val gal = if (emb != null) br.r21.studio.tracking.AthleteGallery.load(applicationContext) else emptyList()
+            val created = ArrayList<TargetTracker>()
             val tcfg = when (cfg0.perf) { Perf.RAPIDO -> TrackConfig(detEvery = 2); else -> TrackConfig(detEvery = 1) }
             track = withContext(Dispatchers.Default) {
-                val pipe = TrackingPipeline(src, TrackerConfig(), 1, if (detector != null) ({ TargetTracker(detector, tcfg) }) else ({ PlayerTracker(TrackerConfig()) }))
+                val pipe = TrackingPipeline(src, TrackerConfig(), 1, if (detector != null) ({ TargetTracker(detector, tcfg, emb, gal).also { created.add(it) } }) else ({ PlayerTracker(TrackerConfig()) }))
                 val t = pipe.runSeeds(seedList, { p ->
                     val now = System.currentTimeMillis()
                     if (now - last > 700) { last = now; kotlinx.coroutines.runBlocking { dao.setProgress(id, p * 0.4f, "Rastreando jogador") } }
                 }, { !isActive() })
                 pipeStatsHolder = pipe.stats
+                if (emb != null) br.r21.studio.tracking.AthleteGallery.addAll(applicationContext, created.flatMap { it.learnedGallery })   // aprende do corte confirmado pelo usuário
                 t
             }
             kotlin.coroutines.coroutineContext.ensureActive()

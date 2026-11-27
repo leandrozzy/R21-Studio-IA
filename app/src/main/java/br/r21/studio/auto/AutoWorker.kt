@@ -145,7 +145,7 @@ class AutoWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                         a = an.analyze(v.id, uri, refs, perf, { p, st ->
                             val pr = 0.55f * (doneDur + share * totalDur * p) / totalDur
                             kotlinx.coroutines.runBlocking { dao.setAutoState(id, if (st.startsWith("Rastr")) AutoStatus.RASTREANDO else AutoStatus.ANALISANDO, "$st — ${v.name}", pr, "") }
-                        }, { isStopped }, seeds)
+                        }, { isStopped }, seeds, app.prefs.settings.first().embeddings)
                         AnalysisStore.save(analysisDir, key, a)
                     }
                     analyses[v.id] = a

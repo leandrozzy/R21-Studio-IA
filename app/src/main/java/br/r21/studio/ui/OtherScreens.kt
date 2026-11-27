@@ -74,6 +74,7 @@ import br.r21.studio.text.PublishText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 import java.io.File
 
 @Composable
@@ -287,6 +288,24 @@ fun SettingsScreen() {
             SwitchRow("Zonas seguras de redes sociais", s.safeZones) { v -> scope.launch { app.prefs.update { it.copy(safeZones = v) } } }
             SwitchRow("H.265 quando suportado", s.h265) { v -> scope.launch { app.prefs.update { it.copy(h265 = v) } } }
             Text("Aplicam-se a novos projetos. O modo Automático reduz a carga com bateria baixa ou aparelho aquecido.", style = MaterialTheme.typography.bodySmall)
+        }
+        Section("Identificação do atleta (experimental)") {
+            SwitchRow("IA de aparência do corpo (OSNet, MIT) — aprende o atleta com os cortes que você confirma", s.embeddings) { v -> scope.launch { app.prefs.update { it.copy(embeddings = v) } } }
+            Text("Galeria aprendida: ${br.r21.studio.tracking.AthleteGallery.size(ctx)} vetores (só neste aparelho; não é rosto). Use a avaliação abaixo para ver se melhora nos SEUS vídeos antes de depender dela.", style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = { br.r21.studio.tracking.AthleteGallery.clear(ctx); msg = "Galeria apagada." }) { Text("Apagar galeria aprendida") }
+        }
+        Section("Avaliar a identificação nos SEUS vídeos") {
+            var running by remember { mutableStateOf(false) }
+            val lines = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+            Text("Esconde a sua marcação de cada vídeo e vê se o app acha o atleta sozinho usando só os outros vídeos. Mostra acertos × erros para cor e cor + IA de corpo. Roda no aparelho (pode levar alguns minutos).", style = MaterialTheme.typography.bodySmall)
+            Button(enabled = !running, onClick = { running = true; lines.clear()
+                scope.launch(Dispatchers.Default) {
+                    val jobs = app.dao.jobs().first()
+                    val r = try { br.r21.studio.auto.Evaluator.run(ctx, jobs, { l -> lines.add(l) }, { false }) } catch (e: Throwable) { lines.add("Erro: ${e.message}"); null }
+                    if (r != null) { val fmt = { n: String, x: br.r21.studio.auto.Evaluator.Result -> "$n: ${x.acertou}/${x.total} certos, ${x.errou} pessoa errada, ${x.naoAchou} não achou" }; lines.add(fmt("RESULTADO só cor", r.first)); lines.add(fmt("RESULTADO cor + IA de corpo", r.second)) }
+                    running = false
+                } }) { Text(if (running) "Avaliando…" else "Avaliar agora") }
+            lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
         Section("Armazenamento e cache") {
             Text("Cache de rastreamento e temporários: ${fmtSize(cacheSize)} · Livre: ${fmtSize(StatFs(ctx.filesDir.path).availableBytes)}")

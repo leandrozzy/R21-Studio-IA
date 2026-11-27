@@ -90,3 +90,65 @@ object FrameConvert {
         return AFrame(ptsUs, w, h, y, u, v)
     }
 }
+
+/** OSNet (MIT) via ONNX Runtime: embedding de 512 dimensões da aparência do CORPO (não do rosto), normalizado. */
+class OrtOsnet private constructor(private val env: OrtEnvironment, private val session: OrtSession) : Embedder {
+    private val buf = FloatArray(3 * 256 * 128)
+    @Synchronized override fun embed(f: AFrame, boxPx: FloatArray): FloatArray? = try {
+        val l = boxPx[0]; val t = boxPx[1]; val w = boxPx[2] - boxPx[0]; val h = boxPx[3] - boxPx[1]
+        if (w < 4f || h < 8f) null else {
+            val plane = 256 * 128
+            for (y in 0 until 256) for (x in 0 until 128) {
+                val px = (l + (x + 0.5f) * w / 128f).toInt().coerceIn(0, f.w - 1); val py = (t + (y + 0.5f) * h / 256f).toInt().coerceIn(0, f.h - 1)
+                val yy = f.y[py * f.w + px].toInt() and 0xFF
+                val ci = (py shr 1).coerceAtMost(f.ch - 1) * f.cw + (px shr 1).coerceAtMost(f.cw - 1)
+                val u = (f.u[ci].toInt() and 0xFF) - 128; val v = (f.v[ci].toInt() and 0xFF) - 128
+                val r: Float; val g: Float; val b: Float
+                if (f.limited709) { val yp = (yy - 16) * 1.164f; r = yp + 1.793f * v; g = yp - 0.213f * u - 0.533f * v; b = yp + 2.112f * u } else { r = yy + 1.402f * v; g = yy - 0.344f * u - 0.714f * v; b = yy + 1.772f * u }
+                val o = y * 128 + x
+                buf[o] = (r / 255f).coerceIn(0f, 1f); buf[plane + o] = (g / 255f).coerceIn(0f, 1f); buf[2 * plane + o] = (b / 255f).coerceIn(0f, 1f)
+            }
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(buf), longArrayOf(1, 3, 256, 128)).use { tn ->
+                session.run(mapOf(session.inputNames.first() to tn)).use { res ->
+                    val fb = (res[0] as OnnxTensor).floatBuffer; val e = FloatArray(fb.remaining()); fb.get(e)
+                    var n = 0f; for (v in e) n += v * v; n = kotlin.math.sqrt(n).coerceAtLeast(1e-6f); for (i in e.indices) e[i] /= n
+                    e
+                }
+            }
+        }
+    } catch (_: Throwable) { null }
+
+    companion object {
+        fun create(ctx: Context): OrtOsnet? = try {
+            val env = OrtEnvironment.getEnvironment()
+            val opts = OrtSession.SessionOptions().apply { setIntraOpNumThreads(2); setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT) }
+            OrtOsnet(env, env.createSession(ctx.assets.open("models/osnet.onnx").use { it.readBytes() }, opts))
+        } catch (e: Throwable) { null }
+    }
+}
+
+object Embedders {
+    @Volatile private var inst: Embedder? = null
+    @Volatile private var tried = false
+    @Synchronized fun get(ctx: Context): Embedder? { if (!tried) { inst = OrtOsnet.create(ctx.applicationContext); tried = true }; return inst }
+}
+
+/** Galeria personalizada: embeddings do atleta aprendidos dos cortes que o USUÁRIO confirmou (só no aparelho; apagável). */
+object AthleteGallery {
+    private fun file(ctx: Context) = java.io.File(ctx.filesDir, "gallery/athlete.f32")
+    fun load(ctx: Context): List<FloatArray> = try {
+        val b = java.nio.ByteBuffer.wrap(file(ctx).readBytes()); val n = b.remaining() / (512 * 4)
+        List(n) { FloatArray(512) { b.float } }
+    } catch (_: Exception) { emptyList() }
+    fun addAll(ctx: Context, items: List<FloatArray>, max: Int = 160) {
+        if (items.isEmpty()) return
+        val cur = ArrayList(load(ctx))
+        for (e in items) if (e.size == 512 && cur.none { c -> var d = 0f; for (i in 0 until 512) d += c[i] * e[i]; d > 0.97f }) cur.add(e)
+        while (cur.size > max) cur.removeAt(0)
+        val f = file(ctx); f.parentFile?.mkdirs()
+        val bb = java.nio.ByteBuffer.allocate(cur.size * 512 * 4); cur.forEach { v -> v.forEach { bb.putFloat(it) } }
+        f.writeBytes(bb.array())
+    }
+    fun clear(ctx: Context) { file(ctx).delete() }
+    fun size(ctx: Context) = load(ctx).size
+}

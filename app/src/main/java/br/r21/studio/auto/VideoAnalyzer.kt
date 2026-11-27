@@ -50,7 +50,7 @@ class VideoAnalyzer(private val ctx: Context, private val detector: PersonDetect
 
     fun analyze(
         videoId: Long, uri: Uri, refs: List<Appearance>, perf: Int, onProgress: (Float, String) -> Unit, cancelled: () -> Boolean,
-        seeds: List<br.r21.studio.domain.SeedMark> = emptyList(),
+        seeds: List<br.r21.studio.domain.SeedMark> = emptyList(), useEmbeddings: Boolean = false,
     ): VideoAnalysis {
         val info = VideoProbe.probe(ctx, uri) ?: throw IllegalStateException("Vídeo ilegível ou formato não suportado.")
         if (refs.isEmpty() && seeds.isEmpty()) throw IllegalStateException("Marque o atleta no vídeo (botão 'Marcar atleta') ou cadastre uma referência do uniforme em Edição Autônoma → Atleta.")
@@ -60,13 +60,17 @@ class VideoAnalyzer(private val ctx: Context, private val detector: PersonDetect
         val warnings = ArrayList<String>()
         val quality = ArrayList<QSample>()
         var qi = 0
-        val pipe = TrackingPipeline(src, TrackerConfig(), 1) { TargetTracker(detector, TrackConfig(detEvery = if (perf == 0) 2 else 1)) }
+        val emb = if (useEmbeddings) br.r21.studio.tracking.Embedders.get(ctx) else null
+        val gal = if (emb != null) br.r21.studio.tracking.AthleteGallery.load(ctx) else emptyList()
+        val created = ArrayList<TargetTracker>()
+        val pipe = TrackingPipeline(src, TrackerConfig(), 1) { TargetTracker(detector, TrackConfig(detEvery = if (perf == 0) 2 else 1), emb, gal).also { created.add(it) } }
         pipe.frameObserver = { f -> if (qi++ % 5 == 0) quality.add(QSample(f.ptsUs, sharpness(f), brightness(f))) }
         val t0 = System.currentTimeMillis()
         val track = if (seeds.isNotEmpty()) pipe.runSeeds(seeds.map { Pair(it.tUs, it.box) }, { p -> onProgress(0.88f * p, "Rastreando o atleta") }, cancelled)
                     else pipe.runFromReferences(refs, { p -> onProgress(0.88f * p, "Rastreando o atleta") }, cancelled)
         if (seeds.isNotEmpty()) warnings.add("Rastreio a partir de ${seeds.size} ponto(s) marcado(s) por você.")
         val seconds = (System.currentTimeMillis() - t0) / 1000f
+        if (emb != null && seeds.isNotEmpty()) br.r21.studio.tracking.AthleteGallery.addAll(ctx, created.flatMap { it.learnedGallery })
         if (track.visibleFraction < 0.02f) warnings.add(if (seeds.isEmpty()) "O atleta não foi encontrado: nenhuma pessoa combinou com as referências de uniforme (ex.: outra luz/uniforme). Use 'Marcar atleta' neste vídeo." else "O atleta não foi seguido a partir dos pontos marcados; marque mais pontos (um por corte).")
         pipe.stats.takeIf { it.isNotEmpty() }?.let { st -> warnings.add("Diagnóstico do rastreio: " + st.entries.joinToString(", ") { "${it.key}=${it.value}" }) }
         warnings.add("Análise: %.0f s para %.0f s de vídeo (%d quadros/s analisados).".format(seconds, info.durationUs / 1e6f, (1_000_000L / src.effectiveFrameUs).toInt()))
