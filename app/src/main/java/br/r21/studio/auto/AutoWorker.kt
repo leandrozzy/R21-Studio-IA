@@ -101,13 +101,23 @@ class AutoWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         if (free < 400L * 1024 * 1024) throw IllegalStateException("Espaço insuficiente (${free / 1048576} MB livres). Libere armazenamento e retome.")
     }
 
-    private fun refsOf(list: List<br.r21.studio.data.AthleteRefEntity>): List<Appearance> = list.map { Appearance(VideoAnalyzer.bytesToFloats(it.torso), VideoAnalyzer.bytesToFloats(it.legs)) }.filter { it.torso.size == 72 && it.legs.size == 72 }
+    /** Referências no formato atual; as antigas (histograma YUV) são recalculadas do recorte salvo, sem o usuário refazer nada. */
+    private suspend fun refsOf(list: List<br.r21.studio.data.AthleteRefEntity>): List<Appearance> = list.mapNotNull { r ->
+        val t = VideoAnalyzer.bytesToFloats(r.torso); val l = VideoAnalyzer.bytesToFloats(r.legs)
+        if (t.size == Appearance.SIZE && l.size == Appearance.SIZE) Appearance(t, l)
+        else try {
+            val bmp = android.graphics.BitmapFactory.decodeFile(r.thumbPath) ?: return@mapNotNull null
+            val a = VideoAnalyzer.appearanceFrom(bmp, br.r21.studio.domain.NBox(0f, 0f, 1f, 1f))
+            dao.deleteRef(r.id); dao.insertRef(br.r21.studio.data.AthleteRefEntity(profileId = r.profileId, label = r.label, torso = VideoAnalyzer.floatsToBytes(a.torso), legs = VideoAnalyzer.floatsToBytes(a.legs), thumbPath = r.thumbPath, createdAt = r.createdAt))
+            a
+        } catch (_: Exception) { null }
+    }
 
     private suspend fun run(id: Long, mode: String, overrides: String) {
         val proj = dao.autoProject(id)!!
         val settings = effectiveSettings(proj.settingsJson, overrides)
         val analysisDir = File(applicationContext.filesDir, "auto/analysis")
-        val refEntities = dao.refsOnce(); val refs = refsOf(refEntities)
+        val refs = refsOf(dao.refsOnce()); val refEntities = dao.refsOnce()
         val refsHash = MessageDigest.getInstance("SHA-1").digest(refEntities.flatMap { (it.torso + it.legs).toList() }.toByteArray()).joinToString("") { "%02x".format(it) }.take(12)
         val perf = when (app.prefs.settings.first().perf) { "RAPIDO" -> 0; "PRECISAO" -> 2; else -> 1 }
 
@@ -127,7 +137,7 @@ class AutoWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     val uri = Uri.parse(v.uri)
                     val info = VideoProbe.probe(applicationContext, uri) ?: throw IllegalStateException("Vídeo ilegível ou formato não suportado.")
                     val an = VideoAnalyzer(applicationContext, detector)
-                    val key = an.cacheKey(v.uri, info.sizeBytes, info.durationUs, refsHash, "p$perf")
+                    val key = an.cacheKey(v.uri, info.sizeBytes, info.durationUs, refsHash, "p$perf")  // inclui a versão do motor: análises antigas não são reaproveitadas
                     var a = AnalysisStore.load(analysisDir, key, v.id)
                     if (a == null) {
                         state(id, AutoStatus.ANALISANDO, "Analisando ${v.name}", 0.55f * doneDur / totalDur)

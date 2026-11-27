@@ -21,6 +21,8 @@ class TrackingPipeline(
 ) {
 
     var frameObserver: ((AFrame) -> Unit)? = null
+    val stats = LinkedHashMap<String, Int>()
+    private fun absorb(t: FrameTracker) { if (t is TargetTracker) t.stats.forEach { (k, v) -> stats[k] = (stats[k] ?: 0) + v } }
     val balls = ArrayList<br.r21.studio.auto.BallSample>()
     val camera = ArrayList<br.r21.studio.auto.CamSample>()
 
@@ -41,7 +43,7 @@ class TrackingPipeline(
             true
         }
         val cuts = ArrayList<Long>(tr.cutsUs)
-        balls.addAll(tr.balls); camera.addAll(tr.camera)
+        balls.addAll(tr.balls); camera.addAll(tr.camera); absorb(tr)
         val first = samples.firstOrNull { it.visible }
         if (first != null && first.ptsUs > 1_200_000L) {
             // trecho anterior ao travamento: passe para trás a partir da primeira detecção confirmada
@@ -77,7 +79,7 @@ class TrackingPipeline(
             onProgress(fwdShare * ((f.ptsUs - t0Us).toFloat() / span).coerceIn(0f, 1f))
             true
         }
-        cuts.addAll(fwd.cutsUs); balls.addAll(fwd.balls); camera.addAll(fwd.camera)
+        cuts.addAll(fwd.cutsUs); balls.addAll(fwd.balls); camera.addAll(fwd.camera); absorb(fwd)
 
         // --- trás (blocos de 4 s) ---
         val first = initFrame
@@ -101,7 +103,7 @@ class TrackingPipeline(
                 blockEnd = blockStart
                 onProgress((0.6f + 0.4f * (1f - blockEnd.toFloat() / t0Us)).coerceIn(0f, 1f))
             }
-            balls.addAll(bwd.balls); camera.addAll(bwd.camera)
+            balls.addAll(bwd.balls); camera.addAll(bwd.camera); absorb(bwd)
         }
         onProgress(1f)
         return TrackSmoother.smooth(samples, cuts.distinct().sorted().toLongArray(), source.effectiveFrameUs)

@@ -152,11 +152,11 @@ class SceneRenderer(
         // 3) tarja do nome no rodapé: permanece do textStart até começar a sair (textExit)
         val pc = plateContent
         if (doGlobal && pc != null && cfg.plateMode != PlateMode.OFF && tRel >= textStart && tRel <= textExit + 0.6f) {
-            val (pw0, ph) = plates.measure(u, pc)
+            val (pw0, ph) = plates.measure(u, pc, if (w / h < 0.75f) w * 0.90f else u * 0.90f)
             val enter = Ease.c((tRel - textStart) / 0.5f); val exit = Ease.c((tRel - textExit) / 0.5f)
             var pw = pw0
-            var left = w * 0.05f
-            var top = (if (safe) h * 0.84f else h * 0.93f) - ph
+            var left = (w - pw) / 2f
+            var top = h * 0.925f - ph   // rodapé de verdade (o usuário quer o nome embaixo)
             if (cfg.plateMode == PlateMode.NEAR && st != null) {
                 pw = min(pw0, u * 0.66f)
                 val bx = plan.toOutX(st.box.cx, region, w); val bbw = st.box.w / region.w * w
@@ -171,7 +171,7 @@ class SceneRenderer(
         // 4) texto superior: mesma janela da tarja, na parte de cima
         val top = cfg.texts.top.trim()
         if (doGlobal && top.isNotEmpty() && tRel >= textStart && tRel <= textExit + 0.6f) {
-            topText(c, w, h, u, top, Ease.c((tRel - textStart) / 0.5f), Ease.c((tRel - textExit) / 0.5f), if (safe) h * 0.12f else h * 0.07f, false)
+            topText(c, w, h, u, top, Ease.c((tRel - textStart) / 0.5f), Ease.c((tRel - textExit) / 0.5f), if (safe) h * 0.055f else h * 0.04f, false)
         }
 
         // 5) eventos confirmados (aparecem no instante do lance)
@@ -248,7 +248,7 @@ class SceneRenderer(
     fun drawLabel(c: Canvas, W: Int, H: Int, text: String, localSec: Float): Boolean {
         if (text.isBlank() || localSec !in 0f..2.2f) return false
         val w = W.toFloat(); val h = H.toFloat(); val u = min(w, h * 0.5625f)
-        topText(c, w, h, u * 0.9f, text, Ease.c(localSec / 0.3f), Ease.c((localSec - 1.7f) / 0.4f), if (cfg.safeZones && w / h < 0.75f) h * 0.2f else h * 0.12f, true)
+        topText(c, w, h, u * 0.9f, text, Ease.c(localSec / 0.3f), Ease.c((localSec - 1.7f) / 0.4f), if (cfg.safeZones && w / h < 0.75f) h * 0.15f else h * 0.12f, true)
         return true
     }
 

@@ -123,6 +123,8 @@ class ProcessWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         }
     }
 
+    private var pipeStatsHolder: Map<String, Int> = emptyMap()
+
     private suspend fun run(job0: JobEntity) {
         val id = job0.id
         val uri = Uri.parse(job0.sourceUri)
@@ -147,16 +149,20 @@ class ProcessWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             val detector = withContext(Dispatchers.Default) { Detectors.get(applicationContext) }
             val tcfg = when (cfg0.perf) { Perf.RAPIDO -> TrackConfig(detEvery = 2); else -> TrackConfig(detEvery = 1) }
             track = withContext(Dispatchers.Default) {
-                TrackingPipeline(src, TrackerConfig(), 1, if (detector != null) ({ TargetTracker(detector, tcfg) }) else ({ PlayerTracker(TrackerConfig()) })).run(job0.selTimeUs, box, { p ->
+                val pipe = TrackingPipeline(src, TrackerConfig(), 1, if (detector != null) ({ TargetTracker(detector, tcfg) }) else ({ PlayerTracker(TrackerConfig()) }))
+                val t = pipe.run(job0.selTimeUs, box, { p ->
                     val now = System.currentTimeMillis()
                     if (now - last > 700) { last = now; kotlinx.coroutines.runBlocking { dao.setProgress(id, p * 0.4f, "Rastreando jogador") } }
                 }, { !isActive() })
+                pipeStatsHolder = pipe.stats
+                t
             }
             kotlin.coroutines.coroutineContext.ensureActive()
             TrackStore.write(track, cacheFile)
         }
         val cov = track.visibleFraction
-        dao.updateJob(dao.job(id)!!.copy(coverage = cov, trackKey = key))
+        val diag = "Rastreio: atleta em ${(cov * 100).toInt()}% do vídeo" + if (pipeStatsHolder.isNotEmpty()) " · " + pipeStatsHolder.entries.joinToString(", ") { "${it.key}=${it.value}" } else ""
+        dao.updateJob(dao.job(id)!!.copy(coverage = cov, trackKey = key, note = diag))
         if (cov < 0.10f) {
             dao.setState(id, JobStatus.REVISAO, 0.4f, "Revisão necessária", "O jogador foi localizado em menos de 10% do vídeo. Escolha outro momento/caixa e reprocesse.")
             return

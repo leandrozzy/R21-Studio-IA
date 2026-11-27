@@ -46,7 +46,7 @@ class VideoAnalyzer(private val ctx: Context, private val detector: PersonDetect
     data class Seed(val tUs: Long, val box: NBox, val score: Float, val margin: Float)
 
     fun cacheKey(uri: String, size: Long, durUs: Long, refsHash: String, perfTag: String): String =
-        MessageDigest.getInstance("SHA-1").digest("$uri|$size|$durUs|$refsHash|$perfTag|v$TRACKER_ENGINE_VERSION|a1".toByteArray()).joinToString("") { "%02x".format(it) }
+        MessageDigest.getInstance("SHA-1").digest("$uri|$size|$durUs|$refsHash|$perfTag|v$TRACKER_ENGINE_VERSION|a2".toByteArray()).joinToString("") { "%02x".format(it) }
 
     fun analyze(
         videoId: Long, uri: Uri, refs: List<Appearance>, perf: Int, onProgress: (Float, String) -> Unit, cancelled: () -> Boolean,
@@ -65,6 +65,7 @@ class VideoAnalyzer(private val ctx: Context, private val detector: PersonDetect
         val track = pipe.runFromReferences(refs, { p -> onProgress(0.88f * p, "Rastreando o atleta") }, cancelled)
         val seconds = (System.currentTimeMillis() - t0) / 1000f
         if (track.visibleFraction < 0.02f) warnings.add("O atleta não foi encontrado com confiança neste vídeo (nenhuma pessoa combinou com as referências de uniforme). Cadastre uma referência desse uniforme.")
+        pipe.stats.takeIf { it.isNotEmpty() }?.let { st -> warnings.add("Diagnóstico do rastreio: " + st.entries.joinToString(", ") { "${it.key}=${it.value}" }) }
         warnings.add("Análise: %.0f s para %.0f s de vídeo (%d quadros/s analisados).".format(seconds, info.durationUs / 1e6f, (1_000_000L / src.effectiveFrameUs).toInt()))
         onProgress(0.9f, "Calculando lances")
         return finish(videoId, info, track, pipe.camera, pipe.balls, quality, warnings, if (track.visibleFraction > 0.02f) 1 else 0, 0)

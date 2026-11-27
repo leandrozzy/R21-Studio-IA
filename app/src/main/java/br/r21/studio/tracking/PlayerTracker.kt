@@ -8,7 +8,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-const val TRACKER_ENGINE_VERSION = 2
+const val TRACKER_ENGINE_VERSION = 3
 
 data class TrackerConfig(
     val showThreshold: Float = 0.52f,

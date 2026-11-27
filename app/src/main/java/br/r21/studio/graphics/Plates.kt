@@ -6,6 +6,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import br.r21.studio.domain.Palette
 import kotlin.math.max
+import kotlin.math.min
 
 data class PlateContent(val name: String, val details: String, val social: String, val mono: String)
 
@@ -18,9 +19,29 @@ class Plates {
     private val path = Path()
     private val r = RectF()
 
-    fun measure(u: Float, content: PlateContent): Pair<Float, Float> {
-        val lines = 1 + (if (content.details.isNotEmpty()) 1 else 0) + (if (content.social.isNotEmpty()) 1 else 0)
-        return Pair(u * 0.80f, u * (0.085f + 0.05f * (lines - 1) + 0.03f))
+    private fun wrapFixed(p: Paint, text: String, maxW: Float, size: Float, maxLines: Int): List<String> {
+        if (text.isBlank()) return emptyList()
+        p.textSize = size
+        val words = text.split(" ", "  ").filter { it.isNotEmpty() }
+        val lines = ArrayList<String>(); var cur = ""
+        for (w in words) {
+            val t = if (cur.isEmpty()) w else "$cur $w"
+            if (p.measureText(t) <= maxW) cur = t else { if (cur.isNotEmpty()) lines.add(cur); cur = w }
+        }
+        if (cur.isNotEmpty()) lines.add(cur)
+        if (lines.size > maxLines) { val keep = lines.take(maxLines).toMutableList(); var last = keep.last(); while (last.length > 1 && p.measureText("$last…") > maxW) last = last.dropLast(1); keep[maxLines - 1] = "$last…"; return keep }
+        return lines
+    }
+
+    private fun textWidth(u: Float, pw: Float) = max(u * 0.2f, pw - u * 0.25f - u * 0.04f)
+    private fun detailLines(u: Float, pw: Float, c: PlateContent) = wrapFixed(tSmall, c.details.uppercase(), textWidth(u, pw), u * 0.034f, 2)
+    private fun socialLines(u: Float, pw: Float, c: PlateContent) = wrapFixed(tSmall, c.social.replace("|", " • "), textWidth(u, pw), u * 0.031f, 2)
+
+    /** Largura e altura da tarja: o texto QUEBRA em linhas (nada é espremido nem cortado) e a altura cresce com as linhas. */
+    fun measure(u: Float, content: PlateContent, pw: Float = u * 0.90f): Pair<Float, Float> {
+        val nLines = detailLines(u, pw, content).size + socialLines(u, pw, content).size
+        val ph = u * 0.028f + u * 0.078f + nLines * u * 0.041f + u * 0.02f
+        return Pair(pw, max(ph, u * 0.13f))
     }
 
     /**
@@ -120,33 +141,23 @@ class Plates {
             c.drawText(fitted, cx, my - (tName.descent() + tName.ascent()) / 2f, tName)
             tName.textAlign = Paint.Align.LEFT
         }
-        // textos
+        // textos (com quebra de linha): nome grande + detalhes + redes, em tamanhos fixos relativos ao app
+        val u = w / 0.9f
         val darkText = style == 5
         val nameColor = when (style) { 5 -> 0xFF111114.toInt(); 3 -> white; 2 -> pal.primary; else -> white }
-        val textW = max(10f, textR - tx)
-        val hasDetails = content.details.isNotEmpty(); val hasSocial = content.social.isNotEmpty()
-        val nameSize = h * if (hasDetails || hasSocial) 0.40f else 0.5f
+        val tw = min(max(10f, textR - tx), textWidth(u, w))
+        val nameSize = u * 0.072f
         tName.color = nameColor; tName.textAlign = Paint.Align.LEFT
-        if (style == 3) { tName.setShadowLayer(h * 0.06f, 0f, h * 0.03f, argb(black, 0.7f)) } else tName.clearShadowLayer()
-        val nm = fitText(tName, content.name.uppercase(), textW, nameSize)
-        var by = top + h * (if (hasDetails || hasSocial) 0.40f else 0.62f)
-        if (style == 1) by = top + h * 0.40f
+        if (style == 3) tName.setShadowLayer(h * 0.05f, 0f, h * 0.025f, argb(black, 0.7f)) else tName.clearShadowLayer()
+        val nm = fitText(tName, content.name.uppercase(), tw, nameSize)
+        var by = top + u * 0.028f + tName.textSize * 0.85f
         c.drawText(nm, tx, by, tName)
         tName.clearShadowLayer()
-        var line = by
         tSmall.textAlign = Paint.Align.LEFT
-        if (hasDetails) {
-            tSmall.color = when { darkText -> 0xFF333338.toInt(); style == 2 -> argb(white, 0.92f); else -> argb(white, 0.92f) }
-            val d = fitText(tSmall, content.details.uppercase(), textW, h * 0.25f)
-            line += h * 0.27f
-            c.drawText(d, tx, line, tSmall)
-        }
-        if (hasSocial) {
-            tSmall.color = if (darkText) pal.accent else if (style == 2) argb(pal.primary, 0.9f) else argb(pal.primary.takeIf { style != 0 && style != 1 && style != 7 } ?: white, 0.85f)
-            val d = fitText(tSmall, content.social, textW, h * 0.22f, 0.3f)
-            line += h * 0.24f
-            c.drawText(d, tx, line, tSmall)
-        }
+        tSmall.color = if (darkText) 0xFF333338.toInt() else argb(white, 0.94f)
+        for (ln in detailLines(u, w, content)) { tSmall.textSize = u * 0.034f; by += u * 0.041f; c.drawText(ln, tx, by, tSmall) }
+        tSmall.color = if (darkText) pal.accent else if (style == 2) argb(pal.primary, 0.95f) else argb(if (style == 0 || style == 1 || style == 7) white else pal.primary, 0.9f)
+        for (ln in socialLines(u, w, content)) { tSmall.textSize = u * 0.031f; by += u * 0.041f; c.drawText(ln, tx, by, tSmall) }
         c.restore()
     }
 }

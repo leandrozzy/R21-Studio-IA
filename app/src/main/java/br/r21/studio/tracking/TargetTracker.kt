@@ -13,12 +13,12 @@ import kotlin.math.sqrt
 data class TrackConfig(
     val detEvery: Int = 1,           // detecção local a cada N quadros processados
     val lostEvery: Int = 3,          // varredura global enquanto perdido/procurando
-    val holdFrames: Int = 2,         // quadros mantendo a previsão sem detecção antes de ocultar
+    val holdFrames: Int = 4,         // quadros mantendo a previsão sem detecção antes de ocultar
     val acceptScore: Float = 0.50f,  // limiar de associação durante o rastreamento
     val acqScore: Float = 0.55f,     // limiar ao (re)encontrar o atleta
     val acqAppearance: Float = 0.50f,
-    val acqTorso: Float = 0.45f,
-    val trackTorso: Float = 0.38f,
+    val acqTorso: Float = 0.48f,
+    val trackTorso: Float = 0.30f,
     val margin: Float = 0.06f,
     val probationFromRef: Int = 3,   // confirmações consecutivas ao achar o atleta pelas referências
     val probation: Int = 2,
@@ -47,6 +47,9 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
     private var acquiring = false
     private var missed = 0
     var detectorCalls = 0; private set
+    /** Diagnóstico do rastreio (mostrado ao usuário para ajustar com dados reais). */
+    val stats = LinkedHashMap<String, Int>().apply { listOf("quadros", "detecções", "associados", "descartados por uniforme", "descartados por pontuação", "ambíguos", "perdas", "reencontros").forEach { put(it, 0) } }
+    private fun inc(k: String) { stats[k] = (stats[k] ?: 0) + 1 }
     override val balls = ArrayList<br.r21.studio.auto.BallSample>()
     override val camera = ArrayList<br.r21.studio.auto.CamSample>()
     private var prevPts = -1L
@@ -78,7 +81,7 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
     }
 
     override fun step(f: AFrame): TrackSample {
-        idx++
+        idx++; inc("quadros")
         val small = GlobalMotion.shrink(f)
         val k = f.w.toFloat() / small.w
         var gdx = 0f; var gdy = 0f
@@ -109,10 +112,12 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
         if (needDet) {
             lastDetIdx = idx
             val dets: List<Detection> = if (lost) det.detectFull(f) else {
-                val rw = max(bw * 3.2f, f.w * 0.30f) / f.w; val rh = max(bh * 1.8f, f.h * 0.22f) / f.h
-                det.detectRoi(f, NBox.fromCenter(priorX / f.w, priorY / f.h, rw, rh).clamp())
+                // janela de busca ampla (câmera em movimento + atleta rápido); mais ampla ainda logo após perder o atleta
+                val grow = if (missed > 0) 1.6f else 1f
+                val side = (max(bh * 3.4f, bw * 6f) * grow).coerceAtLeast(min(f.w, f.h) * 0.55f * grow).coerceAtMost(min(f.w, f.h).toFloat())
+                det.detectRoi(f, NBox.fromCenter(priorX / f.w, priorY / f.h, side / f.w, side / f.h).clamp())
             }
-            detectorCalls++
+            detectorCalls++; inc("detecções")
             for (bl in det.lastBalls()) { val bp = toPx(bl.box); if (hypot((bp[0] + bp[2]) / 2 - priorX, (bp[1] + bp[3]) / 2 - priorY) < bh * 3.5f) balls.add(br.r21.studio.auto.BallSample(f.ptsUs, bl.box, bl.score)) }
             val res = associate(f, dets, floatArrayOf(priorX, priorY))
             matched = res.first; score = res.second
@@ -126,7 +131,7 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
                 if (pr != null && (pr.iou(matched.box) > 0.1f || (abs(pr.cx - matched.box.cx) < 0.12f && abs(pr.cy - matched.box.cy) < 0.12f))) probeCount++ else probeCount = 1
                 probe = matched.box
                 if (probeCount >= (if (acquiring) cfg.probationFromRef else cfg.probation)) {
-                    lost = false; acquiring = false; missed = 0
+                    lost = false; acquiring = false; missed = 0; inc("reencontros")
                     cx = ncx; cy = ncy; bw = p[2] - p[0]; bh = p[3] - p[1]; vx = 0f; vy = 0f
                     refs = listOf(Appearance.from(f, p[0], p[1], p[2], p[3])).also { _ -> }
                     if (cfg.useBridge) pt.init(f, matched.box)
@@ -138,7 +143,7 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
             vx = (0.6f * vx + 0.4f * dxs).coerceIn(-bw * 1.5f, bw * 1.5f); vy = (0.6f * vy + 0.4f * dys).coerceIn(-bh * 0.8f, bh * 0.8f)
             cx = ncx; cy = ncy; bw = 0.5f * bw + 0.5f * (p[2] - p[0]); bh = 0.5f * bh + 0.5f * (p[3] - p[1])
             if (score > 0.8f) refs.firstOrNull()?.blend(Appearance.from(f, p[0], p[1], p[2], p[3]), 0.05f)
-            missed = 0
+            missed = 0; inc("associados")
             return TrackSample(f.ptsUs, matched.box, true, min(1f, 0.5f + 0.5f * score), Origin.TRACKED)
         }
 
@@ -152,7 +157,7 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
         }
         missed++
         if (missed <= cfg.holdFrames) { cx = priorX; cy = priorY; return TrackSample(f.ptsUs, NBox.fromCenter(cx / fw, cy / fh, bw / fw, bh / fh), true, 0.45f, Origin.TRACKED) }
-        lost = true; lostSince = idx; probe = null; probeCount = 0; lastDetIdx = -99
+        lost = true; lostSince = idx; probe = null; probeCount = 0; lastDetIdx = -99; inc("perdas")
         return hidden(f)
     }
 
@@ -170,9 +175,13 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
             if (h < 8f) continue
             val cand = Appearance.from(f, p[0], p[1], p[2], p[3])
             val app = refs.maxOf { it.similarity(cand) }; val torso = refs.maxOf { it.torsoSim(cand) }
-            if (torso < (if (lost) cfg.acqTorso else cfg.trackTorso)) continue   // outro uniforme: nunca associa
             val dist = sqrt((dcx - prior[0]) * (dcx - prior[0]) + (dcy - prior[1]) * (dcy - prior[1]))
-            val pos = if (lost) 0.5f else exp(-(dist * dist) / (2 * sigma * sigma))
+            // uniforme muito diferente nunca é associado; durante o rastreio, quem está colado à previsão tolera luz/pose (limiar menor)
+            val gate = if (lost) cfg.acqTorso else cfg.trackTorso
+            if (torso < gate) { inc("descartados por uniforme"); continue }
+            val sinceLost = idx - lostSince
+            val pos = if (lost && !acquiring && sinceLost < 20) exp(-(dist * dist) / (2 * (sigma * (2f + 0.5f * sinceLost)) * (sigma * (2f + 0.5f * sinceLost)))) * 0.5f + 0.25f
+                      else if (lost) 0.5f else exp(-(dist * dist) / (2 * sigma * sigma))
             val size = if (bh <= 1f || acquiring) 0.6f else min(h, bh) / max(h, bh)
             val sc = if (lost) 0.80f * app + 0.10f * size + 0.10f * d.score else 0.50f * app + 0.32f * pos + 0.10f * size + 0.08f * d.score
             list.add(C(d, sc, app))
@@ -180,10 +189,10 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
         if (list.isEmpty()) return Pair(null, 0f)
         list.sortByDescending { it.score }
         val best = list[0]
-        if (best.score < (if (lost) cfg.acqScore else cfg.acceptScore)) return Pair(null, best.score)
-        if (lost && best.app < cfg.acqAppearance) return Pair(null, best.score)
+        if (best.score < (if (lost) cfg.acqScore else cfg.acceptScore)) { inc("descartados por pontuação"); return Pair(null, best.score) }
+        if (lost && best.app < cfg.acqAppearance) { inc("descartados por pontuação"); return Pair(null, best.score) }
         val second = list.drop(1).firstOrNull { it.d.box.iou(best.d.box) < 0.4f }
-        if (second != null && best.score - second.score < cfg.margin && (lost || second.app > best.app - 0.05f)) return Pair(null, best.score)
+        if (second != null && best.score - second.score < cfg.margin && (lost || second.app > best.app - 0.05f)) { inc("ambíguos"); return Pair(null, best.score) }
         return Pair(best.d, best.score)
     }
 }
