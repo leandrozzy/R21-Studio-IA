@@ -48,6 +48,8 @@ import br.r21.studio.data.JobEntity
 import br.r21.studio.data.JobStatus
 import br.r21.studio.domain.Catalog
 import br.r21.studio.domain.EventMark
+import br.r21.studio.domain.SpeedSeg
+import br.r21.studio.domain.Freeze
 import br.r21.studio.domain.JobConfig
 import br.r21.studio.domain.Modality
 import br.r21.studio.domain.NBox
@@ -159,6 +161,14 @@ fun JobDetailScreen(jobId: Long, onBack: () -> Unit) {
     val job by app.dao.jobFlow(jobId).collectAsState(initial = null)
     var track by remember { mutableStateOf<Track?>(null) }
     var cfg by remember { mutableStateOf<JobConfig?>(null) }
+    val undo = remember { androidx.compose.runtime.mutableStateListOf<JobConfig>() }
+    val redo = remember { androidx.compose.runtime.mutableStateListOf<JobConfig>() }
+    fun commit(n: JobConfig) {
+        val cur = cfg
+        if (cur != null && cur != n) { undo.add(cur); if (undo.size > 50) undo.removeAt(0); redo.clear() }
+        cfg = n
+        job?.let { jb -> scope.launch(Dispatchers.IO) { app.dao.updateJob(jb.copy(configJson = n.toJson())) } } // autosave
+    }
     var info by remember { mutableStateOf<br.r21.studio.domain.VideoInfo?>(null) }
     var msg by remember { mutableStateOf("") }
     var pub by remember { mutableStateOf<String?>(null) }
@@ -200,8 +210,8 @@ fun JobDetailScreen(jobId: Long, onBack: () -> Unit) {
         Section("Nova versão com o mesmo rastreamento") {
             Text("Muda estilo/textos sem repetir a análise (usa o cache de rastreamento).", style = MaterialTheme.typography.bodySmall)
             val pool = Presets.ALL.filter { it.modality == c.modality || c.modality == Modality.PERSONALIZADO }
-            ChipRow(pool, if (c.presetId == "auto") null else Presets.byId(c.presetId), { it.name }) { p -> cfg = c.copy(presetId = p.id, arrow = null, foot = null, plate = null, intro = null, outro = null, marker = null, framing = null, paletteId = null, music = null, introSec = null, outroSec = null) }
-            Text("Texto superior"); ChipRow(Catalog.topTexts, c.texts.top, { it }) { cfg = c.copy(texts = c.texts.copy(top = it)) }
+            ChipRow(pool, if (c.presetId == "auto") null else Presets.byId(c.presetId), { it.name }) { p -> commit(c.copy(presetId = p.id, arrow = null, foot = null, plate = null, intro = null, outro = null, marker = null, framing = null, paletteId = null, music = null, introSec = null, outroSec = null)) }
+            Text("Texto superior"); ChipRow(Catalog.topTexts, c.texts.top, { it }) { commit(c.copy(texts = c.texts.copy(top = it))) }
             Button(onClick = {
                 scope.launch(Dispatchers.IO) {
                     val nid = app.dao.insertJob(j.copy(id = 0, status = JobStatus.PRONTO, progress = 0f, stage = "", message = "", outputUri = "", note = "", configJson = c.toJson(), orderIndex = app.dao.maxOrder() + 1, createdAt = System.currentTimeMillis()))
@@ -214,8 +224,33 @@ fun JobDetailScreen(jobId: Long, onBack: () -> Unit) {
             Text("Só rotule lances que realmente aconteceram. O texto/efeito aparece no instante exato (usa o instante em que o vídeo está na prévia).", style = MaterialTheme.typography.bodySmall)
             ChipRow(Catalog.eventKinds, null, { it }) { kind ->
                 val t = lastPreviewPos
-                cfg = c.copy(events = c.events + EventMark(t, kind, kind.uppercase())); msg = "Lance \"$kind\" marcado em ${fmtTime(t)}. Gere uma nova versão para aplicar."
+                commit(c.copy(events = c.events + EventMark(t, kind, kind.uppercase()))); msg = "Lance \"$kind\" marcado em ${fmtTime(t)}. Gere uma nova versão para aplicar."
             }
+        }
+        Section("Editor: corte, câmera lenta, replay e congelar") {
+            val dur = inf?.durationUs ?: j.durationUs
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = undo.isNotEmpty(), onClick = { val prev = undo.removeAt(undo.size - 1); redo.add(c); cfg = prev; scope.launch(Dispatchers.IO) { app.dao.updateJob(j.copy(configJson = prev.toJson())) } }) { Text("Desfazer") }
+                OutlinedButton(enabled = redo.isNotEmpty(), onClick = { val nx = redo.removeAt(redo.size - 1); undo.add(c); cfg = nx; scope.launch(Dispatchers.IO) { app.dao.updateJob(j.copy(configJson = nx.toJson())) } }) { Text("Refazer") }
+            }
+            Text("Posição da prévia: ${fmtTime(lastPreviewPos)} · Corte: ${fmtTime(c.trimStartUs)} → ${fmtTime(if (c.trimEndUs > c.trimStartUs) c.trimEndUs else dur)}")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { commit(c.copy(trimStartUs = lastPreviewPos.coerceIn(0, dur))) }) { Text("Início aqui") }
+                OutlinedButton(onClick = { commit(c.copy(trimEndUs = lastPreviewPos.coerceIn(0, dur))) }) { Text("Fim aqui") }
+                TextButton(onClick = { commit(c.copy(trimStartUs = 0, trimEndUs = 0)) }) { Text("Sem corte") }
+            }
+            var spd by remember { mutableStateOf(0.5f) }; var len by remember { mutableStateOf(2) }
+            Text("Velocidade"); ChipRow(listOf(0.5f, 0.25f), spd, { "${it}x" }) { spd = it }
+            Text("Duração do trecho"); ChipRow(listOf(1, 2, 3, 4), len, { "${it}s" }) { len = it }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { val t = lastPreviewPos; commit(c.copy(speedSegs = c.speedSegs + SpeedSeg(t, (t + len * 1_000_000L).coerceAtMost(dur), spd, false))) }) { Text("Câmera lenta aqui") }
+                OutlinedButton(onClick = { val t = lastPreviewPos; commit(c.copy(speedSegs = c.speedSegs + SpeedSeg(t, (t + len * 1_000_000L).coerceAtMost(dur), spd, true))) }) { Text("Replay aqui") }
+                OutlinedButton(onClick = { commit(c.copy(freezes = c.freezes + Freeze(lastPreviewPos, 1500))) }) { Text("Congelar") }
+            }
+            c.speedSegs.forEach { sg -> Row(verticalAlignment = Alignment.CenterVertically) { Text("${if (sg.replay) "Replay" else "Lenta"} ${fmtTime(sg.startUs)}–${fmtTime(sg.endUs)} ${sg.speed}x", Modifier.weight(1f)); TextButton(onClick = { commit(c.copy(speedSegs = c.speedSegs - sg)) }) { Text("Remover") } } }
+            c.freezes.forEach { fz -> Row(verticalAlignment = Alignment.CenterVertically) { Text("Congelado em ${fmtTime(fz.tUs)} (${fz.holdMs} ms)", Modifier.weight(1f)); TextButton(onClick = { commit(c.copy(freezes = c.freezes - fz)) }) { Text("Remover") } } }
+            c.events.forEach { ev -> Row(verticalAlignment = Alignment.CenterVertically) { Text("Lance ${ev.kind} em ${fmtTime(ev.tUs)}", Modifier.weight(1f)); TextButton(onClick = { commit(c.copy(events = c.events - ev)) }) { Text("Remover") } } }
+            Text("As alterações são salvas automaticamente. Aplicam-se ao gerar uma nova versão (o rastreamento em cache é reaproveitado).", style = MaterialTheme.typography.bodySmall)
         }
         Section("Capa e textos de publicação") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

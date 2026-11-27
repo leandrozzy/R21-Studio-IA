@@ -143,7 +143,7 @@ class Plates {
         }
         if (hasSocial) {
             tSmall.color = if (darkText) pal.accent else if (style == 2) argb(pal.primary, 0.9f) else argb(pal.primary.takeIf { style != 0 && style != 1 && style != 7 } ?: white, 0.85f)
-            val d = fitText(tSmall, content.social, textW, h * 0.22f)
+            val d = fitText(tSmall, content.social, textW, h * 0.22f, 0.3f)
             line += h * 0.24f
             c.drawText(d, tx, line, tSmall)
         }

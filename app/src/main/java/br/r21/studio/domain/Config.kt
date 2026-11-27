@@ -128,6 +128,10 @@ data class JobConfig(
     val markerOnUncertain: Boolean = false,
     val h265: Boolean = false,
     val fpsCap: Int = 0,
+    val textStartSec: Float = 4f,
+    val textExitBeforeEndSec: Float = 5f,
+    val speedSegs: List<SpeedSeg> = emptyList(),
+    val freezes: List<Freeze> = emptyList(),
 ) {
     fun preset(info: VideoInfo?): Preset =
         if (presetId == "auto") Presets.auto(modality, (info?.aspect ?: 0.56f) < 1f, (info?.durationUs ?: 0L) / 1e6f)
@@ -159,6 +163,8 @@ data class JobConfig(
         put("events", JSONArray().apply { events.forEach { put(JSONObject().put("t", it.tUs).put("k", it.kind).put("x", it.text)) } })
         put("trimStartUs", trimStartUs); put("trimEndUs", trimEndUs); put("markerOnUncertain", markerOnUncertain)
         put("h265", h265); put("fpsCap", fpsCap)
+        put("textStartSec", textStartSec.toDouble()); put("textExit", textExitBeforeEndSec.toDouble())
+        put("time", Timeline.segsToJson(speedSegs, freezes))
     }.toString()
 
     companion object {
@@ -188,6 +194,8 @@ data class JobConfig(
                 perf = o.en<Perf>("perf") ?: Perf.AUTOMATICO, events = ev,
                 trimStartUs = o.optLong("trimStartUs", 0L), trimEndUs = o.optLong("trimEndUs", 0L),
                 markerOnUncertain = o.optBoolean("markerOnUncertain", false), h265 = o.optBoolean("h265", false), fpsCap = o.optInt("fpsCap", 0),
+                textStartSec = o.optDouble("textStartSec", 4.0).toFloat(), textExitBeforeEndSec = o.optDouble("textExit", 5.0).toFloat(),
+                speedSegs = Timeline.segsFromJson(o.optJSONObject("time")).first, freezes = Timeline.segsFromJson(o.optJSONObject("time")).second,
             )
         } catch (e: Exception) { JobConfig() }
     }

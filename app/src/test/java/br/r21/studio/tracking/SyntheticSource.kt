@@ -12,6 +12,7 @@ class SyntheticSource(
     val occluderRange: IntRange? = null,
     val distractor: Boolean = true,
     val panPerFrame: Float = 0.3f,
+    val absent: IntRange? = null,
 ) : FrameSource {
     override val info = VideoInfo(w, h, 0, frames * 1_000_000L / fps, fps.toFloat(), false, "video/avc", 0)
 
@@ -25,6 +26,19 @@ class SyntheticSource(
         return P(x + (if (cutAtFrame in 0..f) 80f else 0f) - (if (cutAtFrame in 0..f) 0f else 0f), y + (if (cutAtFrame in 0..f) -10f else 0f), 18f, 44f)
     }
 
+    fun distractorP(f: Int): P {
+        val isAfterCut = cutAtFrame in 0..f
+        return P(if (distractor) 240f - f * 0.5f + (if (isAfterCut) -40f else 0f) else -100f, 100f, 18f, 44f)
+    }
+    fun box(p: P) = NBox.fromCenter(p.x / w, p.y / h, p.pw / w, p.ph / h)
+    /** Pessoas que um detector real veria (alvo ausente/oculto por oclusão total não é detectado). */
+    fun personBoxes(f: Int): List<NBox> {
+        val out = ArrayList<NBox>()
+        if (distractor) out.add(box(distractorP(f)))
+        val hidden = (absent != null && f in absent) || (occluderRange != null && f in occluderRange)
+        if (!hidden) out.add(box(target(f)))
+        return out
+    }
     fun gtBox(f: Int): NBox { val p = target(f); return NBox.fromCenter(p.x / w, p.y / h, p.pw / w, p.ph / h) }
 
     private fun noise(x: Int, y: Int, seed: Int): Float {
@@ -39,7 +53,7 @@ class SyntheticSource(
         val yA = ByteArray(w * h); val uA = ByteArray(w * h / 4); val vA = ByteArray(w * h / 4)
         val tg = target(f)
         val dx0 = 200f - (f * 0.8f) % 150f
-        val dpl = P(if (distractor) 240f - f * 0.5f + (if (isAfterCut) -40f else 0f) else -100f, 100f, 18f, 44f)
+        val dpl = distractorP(f)
         for (j in 0 until h) for (i in 0 until w) {
             // fundo (campo) com textura que se move com a câmera
             val bx = (i + pan).toInt()
@@ -58,7 +72,7 @@ class SyntheticSource(
                 return true
             }
             if (distractor) person(dpl, intArrayOf(30, 80, 220), 11)
-            person(tg, intArrayOf(230, 30, 30), 5)
+            if (absent == null || f !in absent) person(tg, intArrayOf(230, 30, 30), 5)
             if (occluderRange != null && f in occluderRange) {
                 val ox = tg.x - 40f; if (i >= ox && i < ox + 80f && j > 20) { rr = 70f; gg = 70f; bb = 75f }
             }

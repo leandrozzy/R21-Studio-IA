@@ -1,0 +1,34 @@
+name: Gerar chave de assinatura (rodar UMA vez)
+
+# Gera uma keystore NOVA e a entrega como artifact privado (1 dia). Você então grava 4 secrets no repositório.
+# A chave nunca é commitada. Depois de copiar, APAGUE esta execução (Actions -> ... -> Delete workflow run).
+on:
+  workflow_dispatch:
+
+jobs:
+  keygen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Gerar keystore e valores dos secrets
+        run: |
+          mkdir -p out
+          PASS="$(openssl rand -hex 16)"
+          keytool -genkeypair -v -keystore out/r21-release.jks -alias r21 -keyalg RSA -keysize 2048 -validity 36500 \
+            -storepass "$PASS" -keypass "$PASS" -dname "CN=R21 Studio IA, O=R21, C=BR" 2>/dev/null
+          {
+            echo "Crie estes 4 secrets em: Settings > Secrets and variables > Actions > New repository secret"
+            echo "KEY_ALIAS=r21"
+            echo "KEYSTORE_PASSWORD=$PASS"
+            echo "KEY_PASSWORD=$PASS"
+            echo "KEYSTORE_B64 = conteudo do arquivo keystore.b64 (uma linha)"
+          } > out/LEIA-ME.txt
+          base64 -w0 out/r21-release.jks > out/keystore.b64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r21-chave-de-assinatura-PRIVADO
+          path: out
+          retention-days: 1

@@ -40,6 +40,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material3.TextButton
+import br.r21.studio.domain.EventMark
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -93,48 +98,81 @@ fun VideoSurface(player: ExoPlayer, modifier: Modifier = Modifier) {
     }, update = { it.player = player })
 }
 
-/** Seleção do jogador: toque (caixa assistida) ou desenhe a caixa; qualquer instante do vídeo. */
+/**
+ * Seleção do jogador: o app detecta as pessoas do quadro (YOLOX no aparelho) e você toca na caixa certa.
+ * Sem detecção, toque (caixa pequena) ou arraste para desenhar. Também marca lances (ex.: chutes) no instante exato.
+ */
 @Composable
-fun SelectPlayerScreen(uri: Uri, info: VideoInfo, initialTimeUs: Long, initialBox: NBox?, title: String, onConfirm: (Long, NBox) -> Unit, onBack: () -> Unit) {
+fun SelectPlayerScreen(
+    uri: Uri, info: VideoInfo, initialTimeUs: Long, initialBox: NBox?, title: String,
+    initialEvents: List<EventMark> = emptyList(), onConfirm: (Long, NBox, List<EventMark>) -> Unit, onBack: () -> Unit,
+) {
+    val ctx = LocalContext.current
     val player = rememberPlayer(uri)
     var posUs by remember { mutableLongStateOf(initialTimeUs.coerceAtLeast(0)) }
     var playing by remember { mutableStateOf(false) }
     var box by remember { mutableStateOf(initialBox) }
-    var size by remember { mutableFloatStateOf(initialBox?.h ?: 0.24f) }
+    var size by remember { mutableFloatStateOf(initialBox?.h ?: 0.12f) }
+    var dets by remember { mutableStateOf<List<br.r21.studio.tracking.Detection>>(emptyList()) }
+    var detStatus by remember { mutableStateOf("") }
+    var detTrigger by remember { mutableIntStateOf(0) }
+    var events by remember { mutableStateOf(initialEvents) }
     val aspect = info.aspect
     val frameMs = max(1L, info.frameUs / 1000)
 
     LaunchedEffect(player) { if (initialTimeUs > 0) player.seekTo(initialTimeUs / 1000) }
-    LaunchedEffect(player) {
-        while (true) { posUs = player.currentPosition * 1000; kotlinx.coroutines.delay(80) }
+    LaunchedEffect(player) { while (true) { posUs = player.currentPosition * 1000; kotlinx.coroutines.delay(80) } }
+    // detecta pessoas quando o vídeo está parado num instante (após 500 ms sem mudar)
+    LaunchedEffect(posUs / 400_000L, playing, detTrigger) {
+        if (playing) return@LaunchedEffect
+        kotlinx.coroutines.delay(500)
+        detStatus = "Detectando pessoas…"
+        val t = player.currentPosition * 1000
+        val res = withContext(Dispatchers.Default) {
+            try {
+                val det = br.r21.studio.tracking.Detectors.get(ctx) ?: return@withContext null
+                val mmr = android.media.MediaMetadataRetriever()
+                try {
+                    mmr.setDataSource(ctx, uri)
+                    val bmp = mmr.getFrameAtTime(t, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: return@withContext emptyList()
+                    val fr = br.r21.studio.tracking.FrameConvert.fromBitmap(bmp, t, 640)
+                    bmp.recycle()
+                    det.detectFull(fr).filter { it.score >= 0.4f }
+                } finally { try { mmr.release() } catch (_: Exception) {} }
+            } catch (_: Throwable) { null }
+        }
+        if (res == null) { detStatus = "Detector indisponível — selecione desenhando a caixa."; dets = emptyList() }
+        else { dets = res; detStatus = if (res.isEmpty()) "Nenhuma pessoa detectada neste instante. Escolha outro momento ou desenhe a caixa." else "${res.size} pessoa(s) detectada(s) — toque na caixa do atleta." }
     }
+
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(12.dp).verticalScroll(rememberScrollState())) {
         Text(title, style = MaterialTheme.typography.titleLarge)
-        Text("Toque no atleta (ou arraste para desenhar a caixa). Escolha um instante em que ele esteja bem visível.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(detStatus.ifBlank { "Pause em um momento em que o atleta esteja bem visível." }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             val maxH = 520.dp
             val w = min(maxWidth.value, maxH.value * aspect).dp
-            Box(Modifier.then(androidx.compose.ui.Modifier.width(w)).aspectRatio(aspect).background(Color.Black)) {
+            Box(Modifier.width(w).aspectRatio(aspect).background(Color.Black)) {
                 VideoSurface(player, Modifier.fillMaxSize())
                 var dragStart by remember { mutableStateOf<Offset?>(null) }
-                Canvas(Modifier.fillMaxSize().pointerInput(aspect, size) {
+                Canvas(Modifier.fillMaxSize().pointerInput(aspect, size, dets) {
                     detectTapGestures { o ->
                         val nx = o.x / this.size.width; val ny = o.y / this.size.height
-                        val h = size; val ww = h * 0.42f / aspect
-                        box = NBox.fromCenter(nx, ny, ww, h).clamp()
+                        val hit = dets.filter { nx in it.box.l..it.box.r && ny in it.box.t..it.box.b }.minByOrNull { it.box.w * it.box.h }
+                            ?: dets.minByOrNull { (it.box.cx - nx) * (it.box.cx - nx) + (it.box.cy - ny) * (it.box.cy - ny) }?.takeIf { (it.box.cx - nx) * (it.box.cx - nx) + (it.box.cy - ny) * (it.box.cy - ny) < 0.01f }
+                        box = if (hit != null) hit.box else NBox.fromCenter(nx, ny, size * 0.42f / aspect, size).clamp()
                     }
                 }.pointerInput(aspect) {
                     detectDragGestures(onDragStart = { dragStart = it }, onDragEnd = { dragStart = null }, onDragCancel = { dragStart = null }) { change, _ ->
-                        val s = dragStart ?: return@detectDragGestures
-                        val a = Offset(s.x / this.size.width, s.y / this.size.height); val b = Offset(change.position.x / this.size.width, change.position.y / this.size.height)
+                        val s0 = dragStart ?: return@detectDragGestures
+                        val a = Offset(s0.x / this.size.width, s0.y / this.size.height); val b = Offset(change.position.x / this.size.width, change.position.y / this.size.height)
                         box = NBox(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)).clamp()
-                        size = (box!!.h).coerceIn(0.08f, 0.8f)
+                        size = (box!!.h).coerceIn(0.05f, 0.8f)
                     }
                 }) {
+                    for (d in dets) drawRect(Color(0xCCFFFFFF), Offset(d.box.l * this.size.width, d.box.t * this.size.height), Size(d.box.w * this.size.width, d.box.h * this.size.height), style = Stroke(width = 1.5.dp.toPx()))
                     box?.let { b ->
                         drawRect(Color(0xFFE10B1F), Offset(b.l * this.size.width, b.t * this.size.height), Size(b.w * this.size.width, b.h * this.size.height), style = Stroke(width = 4.dp.toPx()))
-                        drawRect(Color.White, Offset(b.l * this.size.width, b.t * this.size.height), Size(b.w * this.size.width, b.h * this.size.height), style = Stroke(width = 1.dp.toPx()))
                     }
                 }
             }
@@ -146,14 +184,28 @@ fun SelectPlayerScreen(uri: Uri, info: VideoInfo, initialTimeUs: Long, initialBo
             Text("${fmtTime(posUs)} / ${fmtTime(info.durationUs)}")
         }
         Slider(value = (posUs.toFloat() / info.durationUs.coerceAtLeast(1)).coerceIn(0f, 1f), onValueChange = { player.pause(); playing = false; player.seekTo((it * info.durationUs / 1000).toLong()) })
-        Text("Tamanho da caixa (para o toque)")
-        Slider(value = size, onValueChange = { size = it; box?.let { b -> val h = it; box = NBox.fromCenter(b.cx, b.cy, h * 0.42f / aspect, h).clamp() } }, valueRange = 0.08f..0.8f)
+        OutlinedButton(onClick = { detTrigger++ }) { Text("Detectar pessoas de novo") }
+        Text("Tamanho da caixa manual (só sem detecção)")
+        Slider(value = size, onValueChange = { size = it; box?.let { b -> box = NBox.fromCenter(b.cx, b.cy, it * 0.42f / aspect, it).clamp() } }, valueRange = 0.05f..0.5f)
+
+        Text("Marcar lance confirmado neste instante (aparece no vídeo e ativa o marcador de pés)", style = MaterialTheme.typography.titleMedium)
+        ChipRow(br.r21.studio.domain.Catalog.eventKinds, null, { it }) { kind ->
+            val t = player.currentPosition * 1000
+            events = (events + EventMark(t, kind, kind.uppercase())).sortedBy { it.tUs }
+        }
+        events.forEach { e ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${fmtTime(e.tUs)} · ${e.kind}", Modifier.weight(1f))
+                TextButton(onClick = { player.seekTo(e.tUs / 1000) }) { Text("Ir") }
+                TextButton(onClick = { events = events - e }) { Text("Remover") }
+            }
+        }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = onBack) { Text("Cancelar") }
-            Button(enabled = box != null, onClick = { player.pause(); onConfirm(player.currentPosition * 1000, box!!) }) { Icon(Icons.Default.Check, null); Text(" Confirmar jogador") }
+            Button(enabled = box != null, onClick = { player.pause(); onConfirm(player.currentPosition * 1000, box!!, events) }) { Icon(Icons.Default.Check, null); Text(" Confirmar jogador") }
         }
-        Text("O rastreamento segue o objeto que você escolheu (nada de reconhecimento facial). Se ele sumir do quadro, o marcador some.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("O rastreamento segue o atleta que você escolheu pelo uniforme e posição (sem reconhecimento facial). Se ele sair do quadro, o marcador some e volta quando ele reaparecer.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

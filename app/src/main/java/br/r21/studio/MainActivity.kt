@@ -112,9 +112,9 @@ private fun Root(vm: StudioViewModel, goStudio: Boolean, consumed: () -> Unit) {
                     val idx = be.arguments?.getInt("idx") ?: 0
                     val item = vm.items.getOrNull(idx)
                     if (item?.info == null) { LaunchedEffect(Unit) { nav.popBackStack() } } else {
-                        SelectPlayerScreen(item.uri, item.info, item.selTimeUs, item.box, "Selecionar jogador — ${item.name}",
-                            onConfirm = { t, b ->
-                                vm.setSelection(idx, t, b)
+                        SelectPlayerScreen(item.uri, item.info, item.selTimeUs, item.box, "Selecionar jogador — ${item.name}", item.events,
+                            onConfirm = { t, b, ev ->
+                                vm.setSelection(idx, t, b, ev)
                                 // em lote: segue direto para o próximo vídeo sem seleção
                                 val next = vm.items.indexOfFirst { it.box == null && it.info != null }
                                 if (next >= 0) nav.navigate("select/$next") { popUpTo("studio") } else nav.popBackStack()
@@ -141,9 +141,10 @@ private fun ReselectRoute(id: Long, nav: NavHostController) {
     val d = data ?: return
     val (j, info) = d
     SelectPlayerScreen(Uri.parse(j.sourceUri), info, if (j.selTimeUs >= 0) j.selTimeUs else 0, if (j.selTimeUs >= 0) NBox(j.selL, j.selT, j.selR, j.selB) else null, "Corrigir seleção — ${j.displayName}",
-        onConfirm = { t, b ->
+        br.r21.studio.domain.JobConfig.fromJson(j.configJson).events,
+        onConfirm = { t, b, ev ->
             scope.launch(Dispatchers.IO) {
-                app.dao.updateJob(j.copy(selTimeUs = t, selL = b.l, selT = b.t, selR = b.r, selB = b.b, status = JobStatus.PRONTO, progress = 0f, message = "", stage = "", coverage = -1f, trackKey = ""))
+                app.dao.updateJob(j.copy(configJson = br.r21.studio.domain.JobConfig.fromJson(j.configJson).copy(events = ev).toJson(), selTimeUs = t, selL = b.l, selT = b.t, selR = b.r, selB = b.b, status = JobStatus.PRONTO, progress = 0f, message = "", stage = "", coverage = -1f, trackKey = ""))
                 Queue.enqueue(ctx, j.id)
             }
             nav.popBackStack()

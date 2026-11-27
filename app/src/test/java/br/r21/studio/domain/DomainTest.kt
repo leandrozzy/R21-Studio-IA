@@ -11,7 +11,7 @@ import java.io.File
 class DomainTest {
     private val info = VideoInfo(1920, 1080, 0, 10_000_000, 30f, true, "video/avc", 0)
     private fun trackAt(cx: Float, cy: Float) = Track(
-        (0..300).map { TrackSample(it * 33_333L, NBox.fromCenter(cx, cy, 0.05f, 0.2f), true, 0.9f, Origin.TRACKED) }, LongArray(0), 1, 33_333L)
+        (0..300).map { TrackSample(it * 33_333L, NBox.fromCenter(cx, cy, 0.05f, 0.2f), true, 0.9f, Origin.TRACKED) }, LongArray(0), br.r21.studio.tracking.TRACKER_ENGINE_VERSION, 33_333L)
 
     @Test fun fitRegionMapsSourceCornersInsideOutput() {
         val plan = FramingPlan(info, Framing.FIT_BARS, 9f / 16f, null)
@@ -97,5 +97,35 @@ class DomainTest {
         assertTrue(p.descriptions.all { d -> d.count { it == '#' } == 2 })
         val noEvent = PublishText.generate(PublishInput(Modality.CAMPO, "Atleta", "", "", emptyList()))
         assertFalse(noEvent.asText().contains("Lance:"))
+    }
+}
+
+class TimelineTest {
+    @Test fun noEffectsIsSinglePiece() {
+        val p = Timeline.build(0, 10_000_000, emptyList(), emptyList())
+        assertEquals(1, p.size); assertEquals(10_000_000L, Timeline.outDuration(p)); assertEquals(3_000_000L, Timeline.srcAt(p, 3_000_000))
+    }
+
+    @Test fun replayDuplicatesSegmentSlowedAndMapsTime() {
+        val p = Timeline.build(0, 10_000_000, listOf(SpeedSeg(4_000_000, 6_000_000, 0.5f, true)), emptyList())
+        // [0..4] [4..6] [replay 4..6 @0.5 = 4s] [6..10]
+        assertEquals(3, p.size); assertEquals(PieceKind.REPLAY, p[1].kind)
+        assertEquals(14_000_000L, Timeline.outDuration(p))
+        assertEquals(PieceKind.REPLAY, Timeline.locate(p, 7_000_000).first.kind)
+        assertEquals(5_000_000L, Timeline.srcAt(p, 8_000_000)) // 2s dentro do replay @0.5 => 1s de origem após 4s
+        assertEquals(1_000_000L, Timeline.outTimeOf(p, 1_000_000))
+    }
+
+    @Test fun slowMotionAndFreezeChangeDuration() {
+        val p = Timeline.build(0, 10_000_000, listOf(SpeedSeg(2_000_000, 4_000_000, 0.5f, false)), listOf(Freeze(6_000_000, 1500)))
+        assertEquals(10_000_000L + 2_000_000L + 1_500_000L, Timeline.outDuration(p))
+        assertTrue(p.any { it.kind == PieceKind.SLOW }); assertTrue(p.any { it.kind == PieceKind.FREEZE })
+        val fz = p.first { it.kind == PieceKind.FREEZE }; assertEquals(6_000_000L, fz.srcStart)
+    }
+
+    @Test fun trimAndJsonRoundTrip() {
+        val c = JobConfig(speedSegs = listOf(SpeedSeg(1, 2_000_000, 0.25f, true)), freezes = listOf(Freeze(3_000_000, 1000)), textStartSec = 4f)
+        assertEquals(c, JobConfig.fromJson(c.toJson()))
+        val p = Timeline.build(2_000_000, 8_000_000, emptyList(), emptyList()); assertEquals(6_000_000L, Timeline.outDuration(p))
     }
 }

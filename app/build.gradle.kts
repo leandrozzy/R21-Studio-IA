@@ -12,14 +12,28 @@ android {
         applicationId = "br.r21.studio"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionName = "0.2.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
         ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+    // Assinatura persistente: lida de variáveis de ambiente (secrets do GitHub). A chave NUNCA é versionada.
+    // Sem as variáveis, o release cai para a chave de debug (instalável, mas sem garantia de atualizar por cima).
+    val ksFile = System.getenv("R21_KEYSTORE_FILE")
+    signingConfigs {
+        if (ksFile != null && File(ksFile).exists()) {
+            create("r21release") {
+                storeFile = File(ksFile)
+                storePassword = System.getenv("R21_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("R21_KEY_ALIAS")
+                keyPassword = System.getenv("R21_KEY_PASSWORD")
+            }
+        }
     }
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("r21release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -28,7 +42,8 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"; jniLibs.useLegacyPackaging = false }
+    androidResources { noCompress += "onnx" }
     testOptions { unitTests.isReturnDefaultValues = true }
     lint { abortOnError = false }
 }
@@ -55,6 +70,7 @@ dependencies {
     ksp(libs.room.compiler)
     implementation(libs.work.runtime)
     implementation(libs.datastore)
+    implementation(libs.onnxruntime)
     implementation(libs.coroutines.android)
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")

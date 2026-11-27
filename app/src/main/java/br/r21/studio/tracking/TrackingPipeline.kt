@@ -13,7 +13,12 @@ class TrackingCancelled : RuntimeException()
  * Executa o rastreamento do alvo escolhido em t0: passe para frente (decodificação sequencial)
  * e passe para trás em blocos limitados em memória.
  */
-class TrackingPipeline(private val source: FrameSource, private val cfg: TrackerConfig = TrackerConfig(), private val frameStride: Int = 1) {
+class TrackingPipeline(
+    private val source: FrameSource,
+    private val cfg: TrackerConfig = TrackerConfig(),
+    private val frameStride: Int = 1,
+    private val factory: () -> FrameTracker = { PlayerTracker(cfg) },
+) {
 
     fun run(t0Us: Long, box: NBox, onProgress: (Float) -> Unit = {}, cancelled: () -> Boolean = { false }): Track {
         val dur = source.info.durationUs
@@ -22,7 +27,7 @@ class TrackingPipeline(private val source: FrameSource, private val cfg: Tracker
         var initFrame: AFrame? = null
 
         // --- frente ---
-        val fwd = PlayerTracker(cfg)
+        val fwd = factory()
         var started = false
         val fwdShare = if (t0Us > 0) 0.6f else 0.98f
         var idx = 0
@@ -43,7 +48,7 @@ class TrackingPipeline(private val source: FrameSource, private val cfg: Tracker
         // --- trás (blocos de 4 s) ---
         val first = initFrame
         if (first != null && t0Us > 0) {
-            val bwd = PlayerTracker(cfg)
+            val bwd = factory()
             bwd.init(first, box)
             val block = 4_000_000L
             var blockEnd = t0Us

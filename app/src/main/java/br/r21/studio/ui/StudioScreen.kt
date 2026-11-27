@@ -131,6 +131,8 @@ fun StudioScreen(vm: StudioViewModel, onSelect: (Int) -> Unit, onGenerated: () -
                     androidx.compose.material3.FilterChip(selected = k in cfg.plateFields, onClick = { vm.config = cfg.copy(plateFields = if (k in cfg.plateFields) cfg.plateFields - k else cfg.plateFields + k) }, label = { Text(l) })
                 }
             }
+            Text("Textos entram em ${"%.0f".format(cfg.textStartSec)} s"); Slider(cfg.textStartSec, { vm.config = cfg.copy(textStartSec = Math.round(it).toFloat()) }, valueRange = 0f..10f)
+            Text("Textos começam a sair ${"%.0f".format(cfg.textExitBeforeEndSec)} s antes do fim"); Slider(cfg.textExitBeforeEndSec, { vm.config = cfg.copy(textExitBeforeEndSec = Math.round(it).toFloat()) }, valueRange = 1f..10f)
             Text("Lance (rótulo de abertura; nenhum evento é inventado):", style = MaterialTheme.typography.bodySmall)
             ChipRow(Catalog.eventKinds, null, { it }) { vm.config = cfg.copy(texts = cfg.texts.copy(top = it.uppercase())) }
         }

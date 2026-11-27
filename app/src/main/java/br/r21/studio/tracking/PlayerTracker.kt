@@ -8,7 +8,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-const val TRACKER_ENGINE_VERSION = 1
+const val TRACKER_ENGINE_VERSION = 2
 
 data class TrackerConfig(
     val showThreshold: Float = 0.52f,
@@ -26,7 +26,7 @@ data class TrackerConfig(
  * aparência (uniforme, só dentro do clipe), predição alfa-beta, janela de busca adaptativa,
  * detecção de cortes de cena, avaliação de ambiguidade e reaquisição estrita.
  */
-class PlayerTracker(private val cfg: TrackerConfig = TrackerConfig()) {
+class PlayerTracker(private val cfg: TrackerConfig = TrackerConfig()) : FrameTracker {
     private var gw = 12
     private var gh = 28
     private lateinit var anchor: FloatArray
@@ -42,9 +42,13 @@ class PlayerTracker(private val cfg: TrackerConfig = TrackerConfig()) {
     private var lostFrames = 0
     private var prevSig: FloatArray? = null
     private var frameW = 0; private var frameH = 0
-    val cutsUs = ArrayList<Long>()
+    override val cutsUs = ArrayList<Long>()
+    val isLost get() = lost
+    fun shift(dx: Float, dy: Float) { cx += dx; cy += dy }
+    val centerX get() = cx
+    val centerY get() = cy
 
-    fun init(f: AFrame, box: NBox): TrackSample {
+    override fun init(f: AFrame, box: NBox): TrackSample {
         frameW = f.w; frameH = f.h
         cx = box.cx * f.w; cy = box.cy * f.h
         bw = max(8f, box.w * f.w); bh = max(12f, box.h * f.h)
@@ -61,7 +65,7 @@ class PlayerTracker(private val cfg: TrackerConfig = TrackerConfig()) {
         return sample(f.ptsUs, true, 1f, Origin.USER)
     }
 
-    fun step(f: AFrame): TrackSample {
+    override fun step(f: AFrame): TrackSample {
         // 1) corte de cena
         val sig = signature(f)
         val cut = prevSig?.let { isCut(it, sig) } ?: false

@@ -32,6 +32,10 @@ import br.r21.studio.tracking.TrackStore
 import br.r21.studio.tracking.TrackingCancelled
 import br.r21.studio.tracking.TrackingPipeline
 import br.r21.studio.tracking.TrackerConfig
+import br.r21.studio.tracking.TrackConfig
+import br.r21.studio.tracking.TargetTracker
+import br.r21.studio.tracking.PlayerTracker
+import br.r21.studio.tracking.Detectors
 import br.r21.studio.tracking.VideoProbe
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -105,9 +109,9 @@ class ProcessWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
     private fun analysisParams(job: JobEntity, cfg: JobConfig, durationUs: Long): Pair<Int, Int> {
         val lowBat = (applicationContext.getSystemService(Context.BATTERY_SERVICE) as BatteryManager).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) in 1..15
         return when (if (cfg.perf == Perf.AUTOMATICO) (if (lowBat) Perf.RAPIDO else if (durationUs > 120_000_000L) Perf.RAPIDO else Perf.EQUILIBRADO) else cfg.perf) {
-            Perf.RAPIDO -> Pair(320, 2)
-            Perf.PRECISAO -> Pair(640, 1)
-            else -> Pair(480, 1)
+            Perf.RAPIDO -> Pair(480, 2)
+            Perf.PRECISAO -> Pair(800, 1)
+            else -> Pair(640, 1)
         }
     }
 
@@ -140,8 +144,10 @@ class ProcessWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             progress(id, JobStatus.RASTREANDO, 0f, "Rastreando jogador")
             val src = MediaFrameSource(applicationContext, uri, info, analysisLong)
             var last = 0L
+            val detector = withContext(Dispatchers.Default) { Detectors.get(applicationContext) }
+            val tcfg = when (cfg0.perf) { Perf.RAPIDO -> TrackConfig(detEvery = 5, bridgeFrames = 14); Perf.PRECISAO -> TrackConfig(detEvery = 2); else -> TrackConfig(detEvery = 3) }
             track = withContext(Dispatchers.Default) {
-                TrackingPipeline(src, TrackerConfig(), stride).run(job0.selTimeUs, box, { p ->
+                TrackingPipeline(src, TrackerConfig(), stride, if (detector != null) ({ TargetTracker(detector, tcfg) }) else ({ PlayerTracker(TrackerConfig()) })).run(job0.selTimeUs, box, { p ->
                     val now = System.currentTimeMillis()
                     if (now - last > 700) { last = now; kotlinx.coroutines.runBlocking { dao.setProgress(id, p * 0.4f, "Rastreando jogador") } }
                 }, { !isActive() })

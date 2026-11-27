@@ -13,6 +13,7 @@ import br.r21.studio.domain.Palette
 import br.r21.studio.domain.PlateMode
 import br.r21.studio.domain.Track
 import br.r21.studio.domain.VideoInfo
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -27,6 +28,7 @@ class SceneRenderer(
     private val plan: FramingPlan,
     private val clipStartUs: Long,
     private val clipEndUs: Long,
+    private val pieces: List<br.r21.studio.domain.Piece> = listOf(br.r21.studio.domain.Piece(clipStartUs, clipEndUs, 1f, 0, clipEndUs - clipStartUs)),
 ) {
     private val preset = cfg.preset(info)
     val palette: Palette = cfg.palette(info)
@@ -38,7 +40,7 @@ class SceneRenderer(
     private val introSec = cfg.introSec ?: preset.introSec
     private val outroSec = cfg.outroSec ?: preset.outroSec
     private val marker = cfg.marker ?: preset.marker
-    private val clipDur = (clipEndUs - clipStartUs) / 1e6f
+    private val clipDur = br.r21.studio.domain.Timeline.outDuration(pieces) / 1e6f
     private val modality = if (cfg.modality == Modality.PERSONALIZADO) preset.modality else cfg.modality
 
     private val ind = Indicators()
@@ -48,7 +50,7 @@ class SceneRenderer(
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.extra; textAlign = Paint.Align.CENTER }
     private val ts = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.extra; textAlign = Paint.Align.CENTER; style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
     private val clipPath = Path()
-    private val eventsRel = cfg.events.map { (it.tUs - clipStartUs) / 1e6f }
+    private val eventsRel = cfg.events.map { br.r21.studio.domain.Timeline.outTimeOf(pieces, it.tUs) / 1e6f }
 
     private var drew = false
     val mono: String = monogram()
@@ -77,13 +79,28 @@ class SceneRenderer(
         return PlateContent(title, det.joinToString("  •  "), social, mono)
     }
 
-    /** Desenha o quadro de saída W x H para o timestamp de origem tUs. */
-    fun draw(c: Canvas, W: Int, H: Int, tUs: Long): Boolean {
+    /** Janela de exibição dos textos: entram em textStartSec e começam a sair textExitBeforeEndSec antes do fim. */
+    private fun textWindow(): Pair<Float, Float> {
+        val short = clipDur < cfg.textStartSec + cfg.textExitBeforeEndSec + 2f
+        val start = if (short) clipDur * 0.25f else cfg.textStartSec
+        val exit = if (short) clipDur - clipDur * 0.2f else clipDur - cfg.textExitBeforeEndSec
+        return Pair(start, max(start + 1f, exit))
+    }
+
+    /** Compatível com a prévia (sem replay): saída = origem - início do corte. */
+    fun draw(c: Canvas, W: Int, H: Int, tUs: Long): Boolean = draw(c, W, H, tUs, tUs - clipStartUs, 0)
+
+    /**
+     * Desenha o quadro de saída W x H. srcUs = tempo na origem (rastreamento/eventos); outUs = tempo no vídeo
+     * exportado (textos/entradas/saídas); kind = tipo do trecho (normal/lenta/replay/congelado).
+     */
+    fun draw(c: Canvas, W: Int, H: Int, srcUs: Long, outUs: Long, kind: Int): Boolean {
         drew = false
+        val tUs = srcUs
         val w = W.toFloat(); val h = H.toFloat()
         val u = min(w, h * 0.5625f)
-        val tSec = tUs / 1e6f
-        val tRel = (tUs - clipStartUs) / 1e6f
+        val tSec = outUs / 1e6f
+        val tRel = outUs / 1e6f
         val region = plan.region(tUs)
         val portrait = w / h < 0.75f
         val safe = cfg.safeZones && portrait
@@ -103,9 +120,9 @@ class SceneRenderer(
 
         val introOn = introStyle >= 0 && introSec > 0f
         val outroOn = outroStyle >= 0 && outroSec > 0f
-        val textStart = (if (introOn) introSec else 0f) + 0.2f
+        val (textStart, textExit) = textWindow()
 
-        // 2) rastreamento: indicador e pés
+        // 2) rastreamento: indicador (some quando o atleta sai do quadro) e pés (só em lances marcados)
         val st = if (tUs in clipStartUs..clipEndUs) track?.stateAt(tUs) else null
         if (st != null && marker != MarkerMode.OFF) {
             val lv = MarkerLogic.level(marker, tRel, eventsRel, st.conf)
@@ -121,59 +138,63 @@ class SceneRenderer(
                 val tip = max(topY - s * 0.2f, minTop + ind.arrowHeight(arrowStyle, s)).coerceAtMost(botY)
                 drew = true
                 if (arrowStyle >= 0) ind.arrow(c, arrowStyle, cx.coerceIn(s, w - s), tip, s, a, tSec, palette, mono)
+                // marcador de pés: apenas perto de um lance confirmado (ex.: chute), nunca o tempo todo
+                val near = cfg.events.any { abs((it.tUs - srcUs) / 1e6f) <= 1.2f }
                 val feetVisible = b.b < 0.99f && botY < h * 0.995f
-                if (footStyle >= 0 && feetVisible && st.conf >= 0.55f) {
+                if (footStyle >= 0 && near && feetVisible && st.conf >= 0.55f) {
                     val rx = (bw * 0.7f).coerceIn(u * 0.04f, u * 0.2f)
                     ind.foot(c, footStyle, cx, botY - rx * 0.05f, rx, a * 0.95f, tSec, palette)
                 }
             }
         }
 
-        // 3) tarja
+        // 3) tarja do nome no rodapé: permanece do textStart até começar a sair (textExit)
         val pc = plateContent
-        if (pc != null && cfg.plateMode != PlateMode.OFF) {
-            val start = textStart + 0.15f
-            val dur = cfg.plateSec
-            val local = tRel - start
-            if (local in 0f..dur) {
-                val (pw0, ph) = plates.measure(u, pc)
-                val enter = Ease.c(local / 0.5f); val exit = Ease.c((local - (dur - 0.4f)) / 0.4f)
-                var pw = pw0
-                var left = w * 0.05f
-                var top = (if (safe) h * 0.79f else h * 0.92f) - ph
-                if (cfg.plateMode == PlateMode.NEAR && st != null) {
-                    pw = min(pw0, u * 0.66f)
-                    val bx = plan.toOutX(st.box.cx, region, w); val bbw = st.box.w / region.w * w
-                    left = if (bx < w / 2) bx + bbw * 0.7f else bx - bbw * 0.7f - pw
-                    left = left.coerceIn(w * 0.02f, w - pw - w * 0.02f)
-                    top = (plan.toOutY(st.box.t, region, h) + (plan.toOutY(st.box.b, region, h) - plan.toOutY(st.box.t, region, h)) * 0.25f).coerceIn(h * 0.1f, h * 0.85f - ph)
-                } else if (st != null) {
-                    // evita cobrir o atleta: sobe a tarja se houver sobreposição
-                    val bl = plan.toOutX(st.box.l, region, w); val br = plan.toOutX(st.box.r, region, w)
-                    val bt = plan.toOutY(st.box.t, region, h); val bb = plan.toOutY(st.box.b, region, h)
-                    if (bl < left + pw && br > left && bt < top + ph && bb > top) top = max(h * 0.16f, min(top, bt - ph - u * 0.03f).let { if (it < h * 0.16f) h * 0.16f else it })
-                }
-                drew = true
-                plates.draw(c, plateStyle, left, top, pw, ph, enter, exit, palette, pc)
+        if (pc != null && cfg.plateMode != PlateMode.OFF && tRel >= textStart && tRel <= textExit + 0.6f) {
+            val (pw0, ph) = plates.measure(u, pc)
+            val enter = Ease.c((tRel - textStart) / 0.5f); val exit = Ease.c((tRel - textExit) / 0.5f)
+            var pw = pw0
+            var left = w * 0.05f
+            var top = (if (safe) h * 0.84f else h * 0.93f) - ph
+            if (cfg.plateMode == PlateMode.NEAR && st != null) {
+                pw = min(pw0, u * 0.66f)
+                val bx = plan.toOutX(st.box.cx, region, w); val bbw = st.box.w / region.w * w
+                left = if (bx < w / 2) bx + bbw * 0.7f else bx - bbw * 0.7f - pw
+                left = left.coerceIn(w * 0.02f, w - pw - w * 0.02f)
+                top = (plan.toOutY(st.box.t, region, h) + (plan.toOutY(st.box.b, region, h) - plan.toOutY(st.box.t, region, h)) * 0.25f).coerceIn(h * 0.1f, h * 0.85f - ph)
             }
+            drew = true
+            plates.draw(c, plateStyle, left, top, pw, ph, enter, exit, palette, pc)
         }
 
-        // 4) texto superior
+        // 4) texto superior: mesma janela da tarja, na parte de cima
         val top = cfg.texts.top.trim()
-        if (top.isNotEmpty()) topText(c, w, h, u, top, tRel - textStart, 2.8f, if (safe) h * 0.15f else h * 0.09f)
-
-        // 5) eventos confirmados
-        for ((i, e) in cfg.events.withIndex()) {
-            val local = eventsRel[i] + 0.2f
-            val et = tRel - (eventsRel[i] - 0.2f)
-            if (et in 0f..2.0f) {
-                val txt = e.text.ifBlank { e.kind }.uppercase()
-                topText(c, w, h, u * 0.9f, txt, et, 2.0f, h * 0.30f, accent = true)
-            }
-            @Suppress("UNUSED_VARIABLE") val unused = local
+        if (top.isNotEmpty() && tRel >= textStart && tRel <= textExit + 0.6f) {
+            topText(c, w, h, u, top, Ease.c((tRel - textStart) / 0.5f), Ease.c((tRel - textExit) / 0.5f), if (safe) h * 0.12f else h * 0.07f, false)
         }
 
-        // 6) abertura / encerramento sobre o vídeo
+        // 5) eventos confirmados (aparecem no instante do lance)
+        for (e in cfg.events) {
+            val et = (srcUs - e.tUs + 200_000L) / 1e6f
+            if (et in 0f..2.0f && kind != br.r21.studio.domain.PieceKind.REPLAY) {
+                val txt = e.text.ifBlank { e.kind }.uppercase()
+                topText(c, w, h, u * 0.9f, txt, Ease.c(et / 0.35f), Ease.c((et - 1.6f) / 0.4f), h * 0.28f, true)
+            }
+        }
+
+        // 6) rótulo de replay / câmera lenta
+        if (kind == br.r21.studio.domain.PieceKind.REPLAY || kind == br.r21.studio.domain.PieceKind.SLOW) {
+            drew = true
+            val lbl = if (kind == br.r21.studio.domain.PieceKind.REPLAY) "REPLAY" else "CÂMERA LENTA"
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.extra; textSize = u * 0.07f }
+            val tw = p.measureText(lbl) + u * 0.06f
+            val bgp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = argb(palette.primary, 0.92f) }
+            val x = w * 0.05f; val y = if (safe) h * 0.07f else h * 0.04f
+            c.drawRoundRect(x, y, x + tw, y + u * 0.1f, u * 0.012f, u * 0.012f, bgp)
+            p.color = android.graphics.Color.WHITE; c.drawText(lbl, x + u * 0.03f, y + u * 0.075f, p)
+        }
+
+        // 7) abertura / encerramento sobre o vídeo
         if (introOn && tRel in 0f..introSec) {
             drew = true
             cards.intro(c, introStyle, w, h, u, tRel / introSec, introSec, palette,
@@ -187,9 +208,8 @@ class SceneRenderer(
         return drew
     }
 
-    private fun topText(c: Canvas, w: Float, h: Float, u: Float, text: String, local: Float, dur: Float, y: Float, accent: Boolean = false) {
-        if (local < 0f || local > dur) return
-        val enter = Ease.c(local / 0.45f); val exit = Ease.c((local - (dur - 0.35f)) / 0.35f)
+    /** enter/exit: progresso 0..1 de entrada e saída (a saída é animada e remove o texto). */
+    private fun topText(c: Canvas, w: Float, h: Float, u: Float, text: String, enter: Float, exit: Float, y: Float, accent: Boolean) {
         val alpha = enter * (1f - exit)
         if (alpha <= 0.01f) return
         drew = true
@@ -200,26 +220,26 @@ class SceneRenderer(
         val lh = size * 0.92f
         c.save()
         val cx = w / 2f
+        val e = Ease.outCubic(enter); val x = Ease.inCubic(exit)
         when (variant) {
-            0 -> { val sc = 1f + 0.7f * (1f - Ease.outBack(enter)); c.scale(sc, sc, cx, y) }
-            1 -> { c.clipRect(cx - w * 0.5f * Ease.outCubic(enter), 0f, cx + w * 0.5f * Ease.outCubic(enter), h) }
-            2 -> { c.translate(0f, (1f - Ease.outCubic(enter)) * size * 0.8f) }
-            else -> { c.translate((1f - Ease.outCubic(enter)) * -w * 0.4f, 0f) }
+            0 -> { val sc = 1f + 0.7f * (1f - Ease.outBack(enter)) + 0.3f * x; c.scale(sc, sc, cx, y) }
+            1 -> { c.clipRect(cx - w * 0.5f * e * (1f - x), 0f, cx + w * 0.5f * e * (1f - x), h) }
+            2 -> { c.translate(0f, (1f - e) * size * 0.8f - x * size * 0.8f) }
+            else -> { c.translate((1f - e) * -w * 0.4f + x * w * 0.4f, 0f) }
         }
         for ((i, ln) in lines.withIndex()) {
             val by = y + size * 0.8f + i * lh
             ts.color = argb(0xFF000000.toInt(), alpha * 0.9f)
             c.drawText(ln, cx, by, ts)
             tp.setShadowLayer(size * 0.08f, 0f, size * 0.05f, argb(0xFF000000.toInt(), alpha * 0.6f))
-            tp.color = argb(if (i == 0 && !accent) 0xFFFFFFFF.toInt() else palette.primary.let { if (accent) it else 0xFFFFFFFF.toInt() }, alpha)
-            if (accent && palette.primary == 0xFFFFFFFF.toInt()) tp.color = argb(0xFFFFD24A.toInt(), alpha)
+            tp.color = argb(if (accent) (if (palette.primary == 0xFFFFFFFF.toInt()) 0xFFFFD24A.toInt() else palette.primary) else 0xFFFFFFFF.toInt(), alpha)
             c.drawText(ln, cx, by, tp)
             tp.clearShadowLayer()
         }
-        // sublinhado de destaque
-        val uw = lines.maxOf { tp.measureText(it) } * 0.5f * Ease.outCubic(enter)
+        val uw = lines.maxOf { tp.measureText(it) } * 0.5f * e * (1f - x)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = argb(palette.primary, alpha) }
-        c.drawRect(cx - uw, y + size * 0.8f + (lines.size - 1) * lh + size * 0.14f, cx + uw, y + size * 0.8f + (lines.size - 1) * lh + size * 0.14f + size * 0.07f, p)
+        val ly = y + size * 0.8f + (lines.size - 1) * lh + size * 0.14f
+        c.drawRect(cx - uw, ly, cx + uw, ly + size * 0.07f, p)
         c.restore()
     }
 }

@@ -67,7 +67,7 @@ class FramingMatrix(private val plan: FramingPlan, private val clipStartUs: Long
 }
 
 /** Sobreposição renderizada pelo mesmo SceneRenderer, em função do PTS do quadro exportado. */
-class SceneOverlay(private val renderer: SceneRenderer, private val w: Int, private val h: Int, private val clipStartUs: Long) : BitmapOverlay() {
+class SceneOverlay(private val renderer: SceneRenderer, private val w: Int, private val h: Int, private val pieces: List<br.r21.studio.domain.Piece>) : BitmapOverlay() {
     private val ring = Array(3) { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) }
     private val canvases = Array(3) { Canvas(ring[it]) }
     private val empty = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -76,7 +76,8 @@ class SceneOverlay(private val renderer: SceneRenderer, private val w: Int, priv
         idx = (idx + 1) % 3
         val bmp = ring[idx]
         bmp.eraseColor(0)
-        val drew = renderer.draw(canvases[idx], w, h, clipStartUs + presentationTimeUs)
+        val (piece, _) = br.r21.studio.domain.Timeline.locate(pieces, presentationTimeUs)
+        val drew = renderer.draw(canvases[idx], w, h, br.r21.studio.domain.Timeline.srcAt(pieces, presentationTimeUs), presentationTimeUs, piece.kind)
         return if (drew) bmp else empty
     }
 }
@@ -147,66 +148,73 @@ object Exporter {
 
         val clipStart = cfg.trimStartUs.coerceIn(0L, info.durationUs)
         val clipEnd = (if (cfg.trimEndUs > clipStart) cfg.trimEndUs else info.durationUs).coerceAtMost(info.durationUs)
-        val clipDurSec = (clipEnd - clipStart) / 1e6f
+        val pieces = br.r21.studio.domain.Timeline.build(clipStart, clipEnd, cfg.speedSegs, cfg.freezes)
+        val clipDurSec = br.r21.studio.domain.Timeline.outDuration(pieces) / 1e6f
+        var framingEff = framing
+        if (pieces.size > 1 && framing == Framing.FOLLOW) { framingEff = Framing.CROP_CENTER; note += " Com replay/câmera lenta o enquadramento 'Seguir atleta' vira recorte central." }
 
         val outAspect = outW.toFloat() / outH
-        val plan = FramingPlan(info, framing, outAspect, p.track, cfg.followZoom)
-        val renderer = SceneRenderer(cfg, info, p.track, plan, clipStart, clipEnd)
+        val plan = FramingPlan(info, framingEff, outAspect, p.track, cfg.followZoom)
+        val renderer = SceneRenderer(cfg, info, p.track, plan, clipStart, clipEnd, pieces)
 
-        // efeitos de vídeo (ordem: enquadramento -> apresentação -> [blur] -> sobreposição da cena)
-        val effects = ArrayList<Effect>()
-        if (framing == Framing.FIT_BLUR) {
-            effects.add(Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_STRETCH_TO_FIT))
-            val sa = info.aspect
-            val (sx, sy) = if (sa >= outAspect) Pair(1f, outAspect / sa) else Pair(sa / outAspect, 1f)
-            effects.add(GaussianBlurWithFrameOverlaid(18f, sx, sy))
-        } else {
-            effects.add(FramingMatrix(plan, clipStart))
-            effects.add(Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_STRETCH_TO_FIT))
-        }
-        if (cfg.fpsCap > 0 && info.fps > cfg.fpsCap + 0.5f) effects.add(FrameDropEffect.createDefaultFrameDropEffect(cfg.fpsCap.toFloat()))
-        effects.add(OverlayEffect(listOf(SceneOverlay(renderer, outW, outH, clipStart))))
-
-        // áudio
-        val audioProcs = ArrayList<AudioProcessor>()
-        if (cfg.audio == AudioMode.ORIGINAL || cfg.audio == AudioMode.MIX) {
-            if (cfg.originalVolume != 1f) {
-                audioProcs.add(ChannelMixingAudioProcessor().apply {
-                    for (ch in 1..2) putChannelMixingMatrix(ChannelMixingMatrix.create(ch, ch).scaleBy(cfg.originalVolume))
-                })
+        fun itemEffects(piece: br.r21.studio.domain.Piece): Pair<List<AudioProcessor>, List<Effect>> {
+            val v = ArrayList<Effect>()
+            if (framingEff == Framing.FIT_BLUR) {
+                v.add(Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_STRETCH_TO_FIT))
+                val sa = info.aspect
+                val (sx, sy) = if (sa >= outAspect) Pair(1f, outAspect / sa) else Pair(sa / outAspect, 1f)
+                v.add(GaussianBlurWithFrameOverlaid(18f, sx, sy))
+            } else {
+                v.add(FramingMatrix(plan, if (pieces.size == 1) clipStart else piece.srcStart))
+                v.add(Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_STRETCH_TO_FIT))
             }
+            val a = ArrayList<AudioProcessor>()
+            if (piece.speed != 1f) {
+                val sp = object : androidx.media3.common.audio.SpeedProvider {
+                    override fun getSpeed(timeUs: Long) = piece.speed
+                    override fun getNextSpeedChangeTimeUs(timeUs: Long) = androidx.media3.common.C.TIME_UNSET
+                }
+                val pr = Effects.createExperimentalSpeedChangingEffect(sp)
+                a.add(pr.first); v.add(pr.second)
+            }
+            val vol = if (piece.kind == br.r21.studio.domain.PieceKind.FREEZE) 0f else cfg.originalVolume
+            if ((cfg.audio == AudioMode.ORIGINAL || cfg.audio == AudioMode.MIX) && vol != 1f) {
+                a.add(ChannelMixingAudioProcessor().apply { for (ch in 1..2) putChannelMixingMatrix(ChannelMixingMatrix.create(ch, ch).scaleBy(vol)) })
+            }
+            return Pair(a, v)
         }
-        val removeOriginal = cfg.audio == AudioMode.SILENT || cfg.audio == AudioMode.MUSIC || !info.hasAudio
 
-        val mediaItem = MediaItem.Builder().setUri(p.source)
-            .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionUs(clipStart).setEndPositionUs(clipEnd).build())
-            .build()
-        val videoItem = EditedMediaItem.Builder(mediaItem)
-            .setRemoveAudio(cfg.audio == AudioMode.SILENT || cfg.audio == AudioMode.MUSIC)
-            .setEffects(Effects(audioProcs, effects))
-            .build()
+        val removeOriginal = cfg.audio == AudioMode.SILENT || cfg.audio == AudioMode.MUSIC || !info.hasAudio
+        val items = pieces.map { piece ->
+            val (ap, ve) = itemEffects(piece)
+            val end = if (piece.kind == br.r21.studio.domain.PieceKind.FREEZE) piece.srcStart + br.r21.studio.domain.Timeline.FREEZE_CLIP_US else piece.srcEnd
+            val mi = MediaItem.Builder().setUri(p.source)
+                .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionUs(piece.srcStart).setEndPositionUs(end).build()).build()
+            EditedMediaItem.Builder(mi).setRemoveAudio(cfg.audio == AudioMode.SILENT || cfg.audio == AudioMode.MUSIC).setEffects(Effects(ap, ve)).build()
+        }
         val sequences = ArrayList<EditedMediaItemSequence>()
-        sequences.add(EditedMediaItemSequence.Builder(videoItem).build())
+        sequences.add(EditedMediaItemSequence.Builder(items).build())
 
         var wav: File? = null
+        val sfxEvents = sfxPlan(cfg, info, pieces)
         if (cfg.audio == AudioMode.MUSIC || cfg.audio == AudioMode.MIX) {
             val style = cfg.music ?: cfg.preset(info).music
             wav = File(p.outFile.parentFile, p.outFile.nameWithoutExtension + "_trilha.wav")
             withContext(Dispatchers.Default) {
-                Synth.renderWav(wav, clipDurSec, style, cfg.musicVolume.coerceIn(0f, 1f), sfxPlan(cfg, info, clipStart, clipEnd), duckPlan(cfg, clipStart))
+                Synth.renderWav(wav, clipDurSec, style, cfg.musicVolume.coerceIn(0f, 1f), sfxEvents, duckPlan(cfg, pieces))
             }
-            val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(wav))).build()
-            sequences.add(EditedMediaItemSequence.Builder(audioItem).build())
+            sequences.add(EditedMediaItemSequence.Builder(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(wav))).build()).build())
         } else if (cfg.sfx && cfg.audio != AudioMode.SILENT) {
-            // efeitos sonoros sobre o áudio original
             wav = File(p.outFile.parentFile, p.outFile.nameWithoutExtension + "_sfx.wav")
-            withContext(Dispatchers.Default) { Synth.renderWav(wav, clipDurSec, null, 0f, sfxPlan(cfg, info, clipStart, clipEnd)) }
+            withContext(Dispatchers.Default) { Synth.renderWav(wav, clipDurSec, null, 0f, sfxEvents) }
             sequences.add(EditedMediaItemSequence.Builder(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(wav))).build()).build())
         }
 
         val composition = Composition.Builder(sequences)
+            .setEffects(Effects(emptyList(), listOf<Effect>(OverlayEffect(listOf(SceneOverlay(renderer, outW, outH, pieces))))))
             .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
             .build()
+        if (cfg.fpsCap > 0 && info.fps > cfg.fpsCap + 0.5f) note += " Limite de FPS aplicado ao codificador quando suportado."
 
         val bitrate = bitrateFor(outW, outH, if (cfg.fpsCap > 0) min(cfg.fpsCap.toFloat(), info.fps) else info.fps, cfg.quality, h265)
         val encoderFactory = DefaultEncoderFactory.Builder(ctx)
@@ -257,24 +265,26 @@ object Exporter {
     private fun hasEncoder(mime: String): Boolean =
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { it.isEncoder && it.supportedTypes.any { t -> t.equals(mime, true) } }
 
-    /** Efeitos sonoros sincronizados aos elementos gráficos escolhidos. */
-    fun sfxPlan(cfg: JobConfig, info: VideoInfo, clipStart: Long, clipEnd: Long): List<SfxEvent> {
+    /** Efeitos sonoros sincronizados aos elementos gráficos (tempos no vídeo exportado). */
+    fun sfxPlan(cfg: JobConfig, info: VideoInfo, pieces: List<br.r21.studio.domain.Piece>): List<SfxEvent> {
         if (!cfg.sfx) return emptyList()
         val preset = cfg.preset(info)
         val out = ArrayList<SfxEvent>()
         val introSec = cfg.introSec ?: preset.introSec
         val outroSec = cfg.outroSec ?: preset.outroSec
-        val dur = (clipEnd - clipStart) / 1e6f
+        val dur = br.r21.studio.domain.Timeline.outDuration(pieces) / 1e6f
         val hasIntro = (cfg.intro ?: preset.intro) >= 0 && introSec > 0f
         if (hasIntro) { out.add(SfxEvent(0.05f, Sfx.WHOOSH)); out.add(SfxEvent(introSec * 0.25f, Sfx.IMPACT, 0.8f)) }
-        val textStart = (if (hasIntro) introSec else 0f) + 0.2f
-        if (cfg.texts.top.isNotBlank()) out.add(SfxEvent(textStart, Sfx.WHOOSH, 0.6f))
+        val short = dur < cfg.textStartSec + cfg.textExitBeforeEndSec + 2f
+        val textStart = if (short) dur * 0.25f else cfg.textStartSec
+        val textExit = if (short) dur * 0.8f else dur - cfg.textExitBeforeEndSec
+        if (cfg.texts.top.isNotBlank()) { out.add(SfxEvent(textStart, Sfx.WHOOSH, 0.6f)); out.add(SfxEvent(textExit, Sfx.WHOOSH, 0.4f)) }
         if (cfg.plateMode != br.r21.studio.domain.PlateMode.OFF && cfg.plateFields.isNotEmpty()) out.add(SfxEvent(textStart + 0.15f, Sfx.CLICK, 0.7f))
-        for (e in cfg.events) { val t = (e.tUs - clipStart) / 1e6f; if (t in 0f..dur) { out.add(SfxEvent(max(0f, t - 0.3f), Sfx.RISER, 0.5f)); out.add(SfxEvent(t, Sfx.STAB, 0.8f)) } }
+        for (e in cfg.events) { val t = br.r21.studio.domain.Timeline.outTimeOf(pieces, e.tUs) / 1e6f; if (t in 0f..dur) { out.add(SfxEvent(max(0f, t - 0.3f), Sfx.RISER, 0.5f)); out.add(SfxEvent(t, Sfx.STAB, 0.8f)) } }
         if ((cfg.outro ?: preset.outro) >= 0 && outroSec > 0f) out.add(SfxEvent(dur - outroSec, Sfx.WHOOSH, 0.7f))
         return out
     }
 
-    fun duckPlan(cfg: JobConfig, clipStart: Long): List<Pair<Float, Float>> =
-        cfg.events.map { val t = (it.tUs - clipStart) / 1e6f; Pair(t - 0.6f, t + 1.4f) }
+    fun duckPlan(cfg: JobConfig, pieces: List<br.r21.studio.domain.Piece>): List<Pair<Float, Float>> =
+        cfg.events.map { val t = br.r21.studio.domain.Timeline.outTimeOf(pieces, it.tUs) / 1e6f; Pair(t - 0.6f, t + 1.4f) }
 }

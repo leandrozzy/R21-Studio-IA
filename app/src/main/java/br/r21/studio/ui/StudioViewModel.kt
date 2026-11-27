@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-data class StudioItem(val uri: Uri, val name: String, val info: VideoInfo?, val error: String = "", val selTimeUs: Long = -1, val box: NBox? = null)
+data class StudioItem(val uri: Uri, val name: String, val info: VideoInfo?, val error: String = "", val selTimeUs: Long = -1, val box: NBox? = null, val events: List<br.r21.studio.domain.EventMark> = emptyList())
 
 class StudioViewModel(app: Application) : AndroidViewModel(app) {
     private val r21 get() = getApplication<R21App>()
@@ -84,8 +84,8 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
         r21.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: (u.lastPathSegment ?: "vídeo")
     } catch (_: Exception) { u.lastPathSegment ?: "vídeo" }
 
-    fun setSelection(index: Int, tUs: Long, box: NBox) {
-        if (index in items.indices) items[index] = items[index].copy(selTimeUs = tUs, box = box)
+    fun setSelection(index: Int, tUs: Long, box: NBox, events: List<br.r21.studio.domain.EventMark> = emptyList()) {
+        if (index in items.indices) items[index] = items[index].copy(selTimeUs = tUs, box = box, events = events)
     }
 
     fun remove(i: Int) { if (i in items.indices) items.removeAt(i) }
@@ -121,7 +121,7 @@ class StudioViewModel(app: Application) : AndroidViewModel(app) {
             var order = withContext(Dispatchers.IO) { dao.maxOrder() }
             for (it in ready) {
                 val b = it.box!!
-                val cfg = config.copy(texts = config.texts)
+                val cfg = config.copy(texts = config.texts, events = it.events)
                 val id = withContext(Dispatchers.IO) {
                     dao.insertJob(JobEntity(sourceUri = it.uri.toString(), displayName = it.name, durationUs = it.info!!.durationUs, width = it.info.width, height = it.info.height,
                         selTimeUs = it.selTimeUs, selL = b.l, selT = b.t, selR = b.r, selB = b.b, configJson = cfg.toJson(), status = JobStatus.PRONTO, orderIndex = ++order,

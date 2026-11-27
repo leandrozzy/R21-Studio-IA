@@ -9,3 +9,4 @@ captures/
 .cxx/
 *.mp4
 *.mov
+app/src/main/assets/models/*.onnx

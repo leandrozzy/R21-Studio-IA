@@ -16,3 +16,10 @@ interface FrameSource {
     /** Entrega quadros com PTS em [startUs, endUs] em ordem crescente. block retorna false para parar. */
     fun frames(startUs: Long, endUs: Long, block: (AFrame) -> Boolean)
 }
+
+/** Rastreador de quadro a quadro (inicializado pelo usuário). */
+interface FrameTracker {
+    val cutsUs: MutableList<Long>
+    fun init(f: AFrame, box: br.r21.studio.domain.NBox): br.r21.studio.domain.TrackSample
+    fun step(f: AFrame): br.r21.studio.domain.TrackSample
+}
