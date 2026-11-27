@@ -79,7 +79,7 @@ object PlanRenderer {
     }
 
     private fun clipCfg(s: AutoSettings): JobConfig {
-        val mod = runCatching { Modality.valueOf(s.modality) }.getOrDefault(Modality.CAMPO)
+        val mod = runCatching { Modality.valueOf(if (s.modality == "NEUTRO") "CAMPO" else s.modality) }.getOrDefault(Modality.CAMPO)
         return JobConfig(modality = mod, presetId = when (mod) { Modality.FUTSAL -> "fut_pro"; Modality.TREINO -> "esp_evol"; else -> "campo_pro" }, customPrimary = s.primaryColor,
             texts = Texts(name = s.athleteName, number = s.number), marker = MarkerMode.START_PLUS_DISCREET, foot = -1, plateMode = PlateMode.OFF, intro = -1, outro = -1, introSec = 0f, outroSec = 0f,
             safeZones = true, aspect = AspectOpt.R9_16)
@@ -90,7 +90,7 @@ object PlanRenderer {
         val introSec = if (hasIntroFile || s.introMode == "omit") 0f else if (s.introMode == "full") 1.8f else if (s.introMode == "short") 1.0f else 1.2f
         val outroSec = if (hasOutroFile || s.outroMode == "omit") 0f else if (s.outroMode == "full") 2.0f else if (s.outroMode == "short") 1.2f else 1.5f
         val fields = HashSet<String>().apply { add("name"); if (s.number.isNotBlank()) add("number"); if (s.foot.isNotBlank() && s.showLabels && false) add("foot") }
-        return base.copy(texts = Texts(name = s.athleteName, number = s.number, club = s.club, social = s.social), plateFields = fields, plateMode = PlateMode.FIXED,
+        return base.copy(texts = Texts(name = s.athleteName, number = s.number, club = s.clubFor(s.modality), social = s.socialFor(s.modality)), plateFields = fields, plateMode = PlateMode.FIXED,
             intro = if (introSec > 0f) null else -1, outro = if (outroSec > 0f) null else -1, introSec = introSec, outroSec = outroSec, marker = MarkerMode.OFF)
     }
 

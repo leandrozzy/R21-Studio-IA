@@ -129,6 +129,17 @@ fun AutoSetupScreen(startTab: Int, onAddRef: () -> Unit, onBack: () -> Unit) {
     }
 }
 
+/** Campo de texto que NÃO grava a cada letra (isso fazia o texto "pular"): mantém estado local e salva após uma pausa ou ao sair. */
+@Composable
+fun PersistedField(label: String, value: String, modifier: Modifier = Modifier, singleLine: Boolean = true, onSave: (String) -> Unit) {
+    var text by remember { mutableStateOf(value) }
+    var dirty by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(value) { if (!dirty) text = value }
+    androidx.compose.runtime.LaunchedEffect(text, dirty) { if (dirty) { kotlinx.coroutines.delay(600); onSave(text); dirty = false } }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (dirty) onSave(text) } }
+    OutlinedTextField(text, { text = it; dirty = true }, label = { Text(label) }, singleLine = singleLine, modifier = modifier.fillMaxWidth())
+}
+
 @Composable
 private fun AthleteTab(onAddRef: () -> Unit) {
     val app = R21App.instance; val ctx = LocalContext.current; val scope = rememberCoroutineScope()
@@ -136,13 +147,27 @@ private fun AthleteTab(onAddRef: () -> Unit) {
     val refs by app.dao.refs().collectAsState(initial = emptyList())
     var confirm by remember { mutableStateOf("") }
     fun upd(f: (AutoSettings) -> AutoSettings) { scope.launch { app.autoPrefs.update(f) } }
-    @Composable fun field(l: String, v: String, set: (String) -> Unit) = OutlinedTextField(v, set, label = { Text(l) }, singleLine = true, modifier = Modifier.fillMaxWidth())
     Section("Perfil do atleta") {
-        field("Nome", s.athleteName) { upd { c -> c.copy(athleteName = it) } }; field("Camisa", s.number) { upd { c -> c.copy(number = it) } }; field("Pé dominante", s.foot) { upd { c -> c.copy(foot = it) } }
-        field("Clube / escola", s.club) { upd { c -> c.copy(club = it) } }; field("Redes sociais", s.social) { upd { c -> c.copy(social = it) } }
-        Text("Modalidade"); ChipRow(Modality.values().filter { it != Modality.PERSONALIZADO }, runCatching { Modality.valueOf(s.modality) }.getOrNull(), { it.label }) { m -> upd { c -> c.copy(modality = m.name) } }
+        PersistedField("Nome", s.athleteName) { v -> upd { c -> c.copy(athleteName = v) } }
+        PersistedField("Camisa", s.number) { v -> upd { c -> c.copy(number = v) } }
+        PersistedField("Pé dominante", s.foot) { v -> upd { c -> c.copy(foot = v) } }
         Text("Cor principal"); ChipRow(listOf(0xFFE10B1F.toInt(), 0xFFFFC53D.toInt(), 0xFF00F0A8.toInt(), 0xFF2F80FF.toInt(), 0xFFFFFFFF.toInt()), s.primaryColor, { "●" }) { col -> upd { c -> c.copy(primaryColor = col) } }
-        Text("A camisa 21 e o pé esquerdo NÃO são usados como prova de identidade: o app compara a aparência do uniforme/corpo em movimento + continuidade no tempo. Não há reconhecimento facial.", style = MaterialTheme.typography.bodySmall)
+        Text("A modalidade (campo, futsal, específico) NÃO é fixa aqui: você escolhe em cada projeto. A camisa 21 e o pé esquerdo não são usados como prova de identidade — só a aparência do uniforme/corpo em movimento + continuidade no tempo. Sem reconhecimento facial.", style = MaterialTheme.typography.bodySmall)
+    }
+    Section("Redes do próprio atleta (aparecem em qualquer modalidade)") {
+        PersistedField("Canal/perfil dele (ex.: YouTube @... | Instagram @...)", s.ownSocial) { v -> upd { c -> c.copy(ownSocial = v) } }
+    }
+    Section("Campo — escola/clube e o @ DA ESCOLA") {
+        PersistedField("Escola/clube", s.clubCampo) { v -> upd { c -> c.copy(clubCampo = v) } }
+        PersistedField("@ da escola/clube", s.socialCampo) { v -> upd { c -> c.copy(socialCampo = v) } }
+    }
+    Section("Futsal — escola/clube e o @ DO CLUBE") {
+        PersistedField("Escola/clube", s.clubFutsal) { v -> upd { c -> c.copy(clubFutsal = v) } }
+        PersistedField("@ do clube", s.socialFutsal) { v -> upd { c -> c.copy(socialFutsal = v) } }
+    }
+    Section("Treino específico — opcional") {
+        PersistedField("Escola/treinador", s.clubTreino) { v -> upd { c -> c.copy(clubTreino = v) } }
+        PersistedField("@ (se houver)", s.socialTreino) { v -> upd { c -> c.copy(socialTreino = v) } }
     }
     Section("Referências do atleta (uniformes)") {
         Text("Aponte o atleta em um vídeo (você escolhe a pessoa na tela). Cadastre um uniforme diferente por referência. Ficam só neste aparelho e você pode apagar.", style = MaterialTheme.typography.bodySmall)
@@ -284,7 +309,7 @@ fun AutoReferenceScreen(onDone: () -> Unit) {
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     val bmp = VideoAnalyzer.grab(ctx, u, t) ?: return@withContext false
-                    val a = VideoAnalyzer.appearanceFrom(bmp, box)
+                    val a = VideoAnalyzer.appearanceAt(ctx, u, t, box) ?: VideoAnalyzer.appearanceFrom(bmp, box)
                     val dir = File(ctx.filesDir, "refs").apply { mkdirs() }
                     val f = File(dir, "ref_${System.currentTimeMillis()}.jpg")
                     val x0 = (box.l * bmp.width).toInt().coerceIn(0, bmp.width - 2); val y0 = (box.t * bmp.height).toInt().coerceIn(0, bmp.height - 2)

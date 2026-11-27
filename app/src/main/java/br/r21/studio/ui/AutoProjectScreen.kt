@@ -68,6 +68,9 @@ fun AutoNewProjectScreen(vm: AutoViewModel, onCreated: (Long) -> Unit, onSetup: 
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) { TextButton(onClick = onBack) { Text("← Voltar") }; Text("Novo projeto", style = MaterialTheme.typography.headlineSmall) }
         OutlinedTextField(vm.draftName, { vm.draftName = it }, label = { Text("Nome do projeto") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Text("Modalidade destes vídeos (define a escola/clube e o @ que aparecem)")
+        val mods = listOf("CAMPO" to "Campo", "FUTSAL" to "Futsal", "TREINO" to "Treino específico", "NEUTRO" to "Neutro (sem escola)")
+        ChipRow(mods, mods.first { it.first == vm.draftModality }, { it.second }) { vm.draftModality = it.first }
         Button(onClick = { pick.launch(arrayOf("video/*")) }) { Text("Selecionar vídeos (vários)") }
         if (vm.busy) Text("Lendo vídeos…")
         vm.draft.forEachIndexed { i, v ->

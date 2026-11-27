@@ -168,7 +168,7 @@ class AutoWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 created++
             }
             if (created == 0) {
-                dao.updateAutoProject(dao.autoProject(id)!!.copy(status = AutoStatus.CONCLUIDO, stage = "Concluído", progress = 1f, message = "Nenhum vídeo foi criado: não há lances do atleta com confiança suficiente. Nada foi inventado para preencher. ${notes.joinToString(" ")}".trim(), updatedAt = System.currentTimeMillis()))
+                dao.updateAutoProject(dao.autoProject(id)!!.copy(status = AutoStatus.CONCLUIDO, stage = "Sem lances suficientes", progress = 1f, message = ("Nenhum vídeo foi criado. " + dao.autoVideos(id).joinToString(" ") { v -> "[${v.name}: " + (if (v.status == "FALHOU") "falhou — ${v.error}" else "atleta em ${(v.athleteCoverage * 100).toInt().coerceAtLeast(0)}% do vídeo, ${v.momentCount} lance(s)") + "]" } + " Se o atleta aparece em 0%, cadastre uma referência com esse uniforme; nada foi inventado. ${notes.joinToString(" ")}").trim(), updatedAt = System.currentTimeMillis()))
                 return
             }
         }
@@ -245,12 +245,13 @@ class AutoWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     companion object {
         fun settingsToJson(s: AutoSettings): String = JSONObject().put("style", s.style).put("outputs", s.outputs).put("tmin", s.targetMinSec.toDouble()).put("tmax", s.targetMaxSec.toDouble()).put("music", s.musicEnabled)
             .put("ambient", s.preserveAmbient).put("slowmo", s.slowmo).put("intro", s.introUri).put("outro", s.outroUri).put("imode", s.introMode).put("omode", s.outroMode).put("quality", s.quality).put("res", s.resolutionH)
-            .put("name", s.athleteName).put("num", s.number).put("foot", s.foot).put("mod", s.modality).put("club", s.club).put("social", s.social).put("color", s.primaryColor).put("labels", s.showLabels).put("lic", s.licenseAck).toString()
+            .put("name", s.athleteName).put("num", s.number).put("foot", s.foot).put("mod", s.modality).put("club", s.club).put("social", s.social).put("color", s.primaryColor).put("labels", s.showLabels).put("lic", s.licenseAck).put("cc", s.clubCampo).put("sc", s.socialCampo).put("cf", s.clubFutsal).put("sf", s.socialFutsal).put("ct", s.clubTreino).put("st", s.socialTreino).put("own", s.ownSocial).toString()
         fun settingsFromJson(j: String): AutoSettings = try {
             val o = JSONObject(j); val d = AutoSettings()
             AutoSettings(o.optString("style", d.style), o.optString("outputs", d.outputs), o.optDouble("tmin", d.targetMinSec.toDouble()).toFloat(), o.optDouble("tmax", d.targetMaxSec.toDouble()).toFloat(), o.optBoolean("music", d.musicEnabled),
                 o.optBoolean("ambient", true), o.optBoolean("slowmo", true), o.optString("intro"), o.optString("outro"), o.optString("imode", "auto"), o.optString("omode", "auto"), o.optString("quality", d.quality), o.optInt("res", 1920),
-                o.optString("name", d.athleteName), o.optString("num", d.number), o.optString("foot", d.foot), o.optString("mod", d.modality), o.optString("club"), o.optString("social"), o.optInt("color", d.primaryColor), o.optBoolean("labels", true), o.optBoolean("lic", false))
+                o.optString("name", d.athleteName), o.optString("num", d.number), o.optString("foot", d.foot), o.optString("mod", d.modality), o.optString("club"), o.optString("social"), o.optInt("color", d.primaryColor), o.optBoolean("labels", true), o.optBoolean("lic", false),
+                o.optString("cc", d.clubCampo), o.optString("sc", d.socialCampo), o.optString("cf", d.clubFutsal), o.optString("sf", d.socialFutsal), o.optString("ct", d.clubTreino), o.optString("st", d.socialTreino), o.optString("own", d.ownSocial))
         } catch (_: Exception) { AutoSettings() }
     }
 }

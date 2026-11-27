@@ -19,7 +19,7 @@ class VideoSignals(
     val camera: List<CamSample> = emptyList(), val ball: List<BallSample> = emptyList(), val quality: List<QSample> = emptyList(),
 )
 
-data class DetectorConfig(val windowSec: Float = 0.25f, val preSec: Float = 2.0f, val postSec: Float = 2.5f, val minSepSec: Float = 3.0f, val minScore: Float = 0.30f, val minAthleteConf: Float = 0.5f)
+data class DetectorConfig(val windowSec: Float = 0.25f, val preSec: Float = 2.0f, val postSec: Float = 2.5f, val minSepSec: Float = 3.0f, val minScore: Float = 0.12f, val minAthleteConf: Float = 0.5f)
 
 /**
  * Detecta e ranqueia momentos do atleta a partir do tracking + movimento global + bola (quando detectada) + qualidade.
@@ -113,7 +113,36 @@ object MomentDetector {
             val score = (0.30f * presence + 0.30f * activity + 0.15f * ball + 0.15f * q + 0.10f * typeBonus - 0.15f * occl).coerceIn(0f, 1f)
             moments.add(Moment(sig.videoId, s, e, peak, type, tconf, athleteConf, q, score, why, ball > 0f))
         }
+        if (moments.isEmpty()) moments.addAll(presenceMoments(sig, ws, act, step))
         return moments.sortedByDescending { it.score }
+    }
+
+    /**
+     * Quando nenhum pico de atividade passa do limiar (ex.: criança em ritmo calmo), usa os trechos em que o atleta está em cena
+     * como candidatos "ação em destaque" (sem rótulo de tipo): o app não inventa tipo de lance, mas aproveita o material.
+     */
+    private fun presenceMoments(sig: VideoSignals, ws: List<W>, act: FloatArray, step: Long): List<Moment> {
+        val out = ArrayList<Moment>()
+        var i = 0
+        while (i < ws.size) {
+            if (ws[i].vis == 0f) { i++; continue }
+            var j = i; var gap = 0
+            while (j + 1 < ws.size && (ws[j + 1].vis > 0f || gap < (1.2f / (step / 1e6f)).toInt())) { if (ws[j + 1].vis > 0f) gap = 0 else gap++; j++ }
+            while (j > i && ws[j].vis == 0f) j--
+            val s = ws[i].t; val e = ws[j].t
+            if (e - s >= 2_500_000L) {
+                var best = i; for (k in i..j) if (act[k] > act[best]) best = k
+                val peak = ws[best].t
+                val a = max(s, peak - 2_000_000L); val b = min(e, a + 6_000_000L)
+                var vis = 0; var conf = 0f; var n = 0
+                for (k in (a / step).toInt()..(b / step).toInt().coerceAtMost(ws.size - 1)) { n++; if (ws[k].vis > 0f) { vis++; conf += ws[k].conf } }
+                val q = quality(sig, a, b)
+                val pres = vis.toFloat() / max(1, n)
+                if (pres >= 0.7f) out.add(Moment(sig.videoId, a, b, peak, MomentType.NAO_CLASSIFICADA, 0.3f, conf / max(1, vis), q, (0.5f * pres + 0.3f * q + 0.2f * act[best]).coerceIn(0f, 1f), "Atleta em cena; sem evidência suficiente para classificar o lance.", false))
+            }
+            i = j + 1
+        }
+        return out
     }
 
     private fun cumulativeShift(sig: VideoSignals, step: Long, n: Int): Array<Pair<Float, Float>> {

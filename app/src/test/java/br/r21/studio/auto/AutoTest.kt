@@ -107,6 +107,13 @@ class MomentTest {
         assertTrue(m.none { it.type == MomentType.GOL_PROVAVEL })
     }
 
+    @Test fun calmAthleteStillGivesAPresenceMomentWithoutInventingAType() {
+        val tr = track(12_000_000) { t -> box(0.4f + t / 1e6f * 0.01f) }   // anda devagar o tempo todo
+        val m = MomentDetector.detect(VideoSignals(1, 12_000_000, 0.5625f, tr))
+        assertTrue(m.isNotEmpty()); assertTrue(m.all { it.type == MomentType.NAO_CLASSIFICADA })
+        assertEquals("", Director.onScreenLabel(m.first()))
+    }
+
     @Test fun neverCreatesMomentsWhereAthleteIsNotVisible() {
         val tr = track(10_000_000) { null }
         assertTrue(MomentDetector.detect(VideoSignals(1, 10_000_000, 0.5625f, tr)).isEmpty())
@@ -139,9 +146,10 @@ class DirectorTest {
 
     @Test fun doesNotPadWhenMaterialIsInsufficientAndReturnsNothingForEmpty() {
         val few = Director.plan(listOf(mk(1, 5f, 0.6f), mk(1, 30f, 0.5f)), videos, DirectorSettings(targetMinSec = 40f, targetMaxSec = 59f), emptyList(), "T")
-        assertEquals(1, few.size); assertTrue(few[0].durationUs / 1e6f < 20f); assertTrue(few[0].warnings.any { "insuficiente" in it })
+        assertEquals(1, few.size); assertTrue(few[0].durationUs / 1e6f < 20f)
         assertTrue(Director.plan(emptyList(), videos, DirectorSettings(), emptyList(), "T").isEmpty())
         assertTrue(Director.plan(listOf(mk(1, 5f, 0.1f)), videos, DirectorSettings(), emptyList(), "T").isEmpty())
+        assertEquals(1, Director.plan(listOf(mk(1, 5f, 0.6f)), videos, DirectorSettings(), emptyList(), "T").size) // um lance bom já gera vídeo
     }
 
     @Test fun slowMotionOnlyWhenSourceFpsSustainsIt() {
@@ -166,6 +174,14 @@ class DirectorTest {
         // cada emenda (exceto replay) cai a ≤ 0,45 s de uma batida
         var t = 0L
         for (s in p.segments.dropLast(1)) { t += s.outDurUs; val tt = t / 1e6f + p.music!!.startSec; assertTrue("emenda a ${abs(a.nearestBeat(tt) - tt)}s da batida", abs(a.nearestBeat(tt) - tt) <= 0.45f) }
+    }
+
+    @Test fun manyMomentsSplitIntoSeveralShortsNothingWasted() {
+        val ms = (0 until 14).map { mk(1, it * 6f, 0.5f + it * 0.02f) }
+        val plans = Director.plan(ms, videos, DirectorSettings(), emptyList(), "T")
+        assertTrue("${plans.size} shorts", plans.size >= 2)
+        assertTrue(plans.all { it.durationUs / 1e6f <= 59.5f })
+        assertEquals(ms.size, plans.sumOf { p -> p.segments.count { !it.replayOfPeak } })
     }
 
     @Test fun planValidatorRejectsGoalWithoutConfirmationAndLowFpsSlowmo() {

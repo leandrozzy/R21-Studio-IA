@@ -41,9 +41,9 @@ object YoloxCodec {
                 val yy = (f.y[sy * fw + sx].toInt() and 0xFF)
                 val ci = (sy shr 1).coerceAtMost(f.ch - 1) * f.cw + (sx shr 1).coerceAtMost(f.cw - 1)
                 val u = (f.u[ci].toInt() and 0xFF) - 128; val v = (f.v[ci].toInt() and 0xFF) - 128
-                val r = (yy + 1.402f * v).coerceIn(0f, 255f)
-                val g = (yy - 0.344f * u - 0.714f * v).coerceIn(0f, 255f)
-                val b = (yy + 1.772f * u).coerceIn(0f, 255f)
+                val r: Float; val g: Float; val b: Float
+                if (f.limited709) { val yp = (yy - 16) * 1.164f; r = (yp + 1.793f * v).coerceIn(0f, 255f); g = (yp - 0.213f * u - 0.533f * v).coerceIn(0f, 255f); b = (yp + 2.112f * u).coerceIn(0f, 255f) }
+                else { r = (yy + 1.402f * v).coerceIn(0f, 255f); g = (yy - 0.344f * u - 0.714f * v).coerceIn(0f, 255f); b = (yy + 1.772f * u).coerceIn(0f, 255f) }
                 val o = y * size + x
                 out[o] = b; out[plane + o] = g; out[2 * plane + o] = r // BGR
             }
@@ -119,7 +119,7 @@ object YoloxCodec {
     fun tiles(w: Int, h: Int): List<FloatArray> {
         val side = min(w, h).toFloat()
         val long = max(w, h).toFloat()
-        val n = max(1, Math.ceil(((long - side) / (side * 0.6f)).toDouble()).toInt() + 1)
+        val n = max(1, Math.ceil(((long - side) / (side * 0.9f)).toDouble()).toInt() + 1)
         val out = ArrayList<FloatArray>()
         for (i in 0 until n) {
             val pos = if (n == 1) 0f else (long - side) * i / (n - 1)

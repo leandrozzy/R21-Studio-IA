@@ -28,6 +28,7 @@ class AutoDraftVideo(val uri: Uri, val name: String, val info: br.r21.studio.dom
 class AutoViewModel(app: Application) : AndroidViewModel(app) {
     private val r21 get() = getApplication<R21App>()
     var draftName by mutableStateOf("")
+    var draftModality by mutableStateOf("CAMPO")
     val draft = mutableStateListOf<AutoDraftVideo>()
     var busy by mutableStateOf(false)
     var message by mutableStateOf("")
@@ -60,7 +61,7 @@ class AutoViewModel(app: Application) : AndroidViewModel(app) {
             val dao = r21.dao
             val id = withContext(Dispatchers.IO) {
                 val pid = dao.insertAutoProject(AutoProjectEntity(name = draftName.ifBlank { "Projeto ${java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale("pt", "BR")).format(java.util.Date())}" }, status = AutoStatus.IMPORTADO,
-                    settingsJson = AutoWorker.settingsToJson(settings)))
+                    settingsJson = AutoWorker.settingsToJson(settings.copy(modality = draftModality))))
                 val ids = ArrayList<Long>()
                 for ((i, v) in draft.withIndex()) {
                     if (v.info == null) continue

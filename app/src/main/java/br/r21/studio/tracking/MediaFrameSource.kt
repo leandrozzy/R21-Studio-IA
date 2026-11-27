@@ -56,7 +56,10 @@ class MediaFrameSource(
     private val uri: Uri,
     override val info: VideoInfo,
     private val analysisLong: Int = 480,
+    private val stride: Int = 1,
 ) : FrameSource {
+    override val effectiveFrameUs: Long get() = info.frameUs * stride
+
 
     override fun frames(startUs: Long, endUs: Long, block: (AFrame) -> Boolean) {
         val ex = MediaExtractor()
@@ -79,6 +82,7 @@ class MediaFrameSource(
             val bi = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
+            var outIdx = 0
             while (!outputDone) {
                 if (!inputDone) {
                     val ii = codec.dequeueInputBuffer(5_000)
@@ -102,6 +106,8 @@ class MediaFrameSource(
                     if (bi.size > 0 && pts >= startUs) {
                         if (pts > endUs) {
                             stop = true
+                        } else if (outIdx++ % stride != 0) {
+                            // quadro pulado: nem converte (a conversão é o custo principal)
                         } else {
                             val img = codec.getOutputImage(oi)
                             if (img != null) {
@@ -165,6 +171,6 @@ class MediaFrameSource(
                 v[j * cw + i] = vb.get(py * vRow + px * vPix + hi)
             }
         }
-        return AFrame(pts, aw, ah, y, u, v)
+        return AFrame(pts, aw, ah, y, u, v, limited709 = true)
     }
 }

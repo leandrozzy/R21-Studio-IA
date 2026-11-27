@@ -9,10 +9,10 @@ data class MusicEntry(val id: Long, val title: String, val analysis: MusicAnalys
 data class DirectorSettings(
     val style: EditStyle = EditStyle.AUTOMATICO,
     val outputs: Set<OutKind> = setOf(OutKind.SHORT),
-    val targetMinSec: Float = 15f, val targetMaxSec: Float = 45f,
+    val targetMinSec: Float = 0f, val targetMaxSec: Float = 59f,
     val musicEnabled: Boolean = true, val slowmoReplay: Boolean = true,
     val intro: String = "generated", val outro: String = "generated",
-    val minScore: Float = 0.30f, val minAthleteConf: Float = 0.5f,
+    val minScore: Float = 0.25f, val minAthleteConf: Float = 0.5f,
 )
 
 /**
@@ -27,7 +27,12 @@ object Director {
         for (kind in s.outputs) {
             val pool: List<Moment>; var aspect = "9:16"; var maxSec = s.targetMaxSec; var title = projectTitle
             when (kind) {
-                OutKind.SHORT -> { pool = good; maxSec = min(s.targetMaxSec, 59f) }
+                OutKind.SHORT -> {
+                    // o tamanho depende da quantidade de lances: todos os bons momentos entram, em quantos Shorts (≤ 59 s) forem necessários
+                    val chunks = chunk(good, s, min(s.targetMaxSec, 59f)).take(6)
+                    chunks.forEachIndexed { i, c -> buildOne(kind, c, videos, s, music, if (chunks.size > 1) "$projectTitle · parte ${i + 1}" else projectTitle, "9:16", 59f)?.let { out.add(it) } }
+                    continue
+                }
                 OutKind.INDIVIDUAL -> {
                     if (videos.size < 2) continue
                     for ((vid, _) in videos) { val p = good.filter { it.videoId == vid }; if (p.size >= 2) buildOne(OutKind.INDIVIDUAL, p, videos, s, music, "$projectTitle · vídeo $vid", "9:16", min(s.targetMaxSec, 45f))?.let { out.add(it) } }
@@ -52,18 +57,16 @@ object Director {
         // 1) seleção com variedade e sem sobreposição
         val chosen = ArrayList<Moment>(); var total = 0f
         val sorted = if (kind == OutKind.COMPLETO) pool else pool.sortedByDescending { it.score }
+        val needSelect = sorted.sumOf { segLen(it, style).toDouble() } > maxSec   // só filtra por variedade quando há excesso de material
         for (m in sorted) {
             val len = segLen(m, style)
             if (kind != OutKind.COMPLETO && total + len > maxSec) continue
             if (chosen.any { it.videoId == m.videoId && min(it.endUs, m.endUs) - max(it.startUs, m.startUs) > 0 }) continue
-            if (kind != OutKind.COMPLETO && chosen.count { it.type == m.type } >= max(2, chosen.size / 2 + 1) && m.type != MomentType.NAO_CLASSIFICADA && sorted.size > chosen.size + 2) continue
+            if (needSelect && kind != OutKind.COMPLETO && chosen.count { it.type == m.type } >= max(2, chosen.size / 2 + 1) && m.type != MomentType.NAO_CLASSIFICADA && sorted.size > chosen.size + 2) continue
             chosen.add(m); total += len
         }
-        val minMoments = if (kind == OutKind.COMPLETO || kind == OutKind.HABILIDADE) 2 else 2
-        if (chosen.size < minMoments || total < min(s.targetMinSec, maxSec) * 0.5f) {
-            if (chosen.isEmpty() || total < 6f) return null
-            warnings.add("Material insuficiente para a duração desejada: vídeo mais curto (${total.toInt()} s), sem preenchimento artificial.")
-        }
+        if (chosen.isEmpty() || total < 2.5f) return null
+        if (total < s.targetMinSec) warnings.add("O vídeo tem ${total.toInt()} s porque é o que há de lances do atleta; nada foi inventado para preencher.")
         // 2) ordem narrativa: gancho (melhor), progressão, clímax (~70%), encerramento
         val ordered: List<Moment> = if (kind == OutKind.COMPLETO) chosen else narrative(chosen)
         // 3) segmentos
@@ -106,6 +109,19 @@ object Director {
         }
         val summary = "${plan.segments.count { !it.replayOfPeak }} cortes, ${(plan.durationUs / 1e6f).toInt()} s, estilo ${style.label}" + (musicPlan?.let { ", música '${it.title}'" } ?: ", sem música")
         return plan.copy(summary = summary)
+    }
+
+    /** Divide os momentos (do melhor para o pior) em grupos que cabem em maxSec. */
+    private fun chunk(pool: List<Moment>, s: DirectorSettings, maxSec: Float): List<List<Moment>> {
+        val style = if (s.style == EditStyle.AUTOMATICO) autoStyle(pool.ifEmpty { return emptyList() }) else s.style
+        val out = ArrayList<MutableList<Moment>>(); var cur = ArrayList<Moment>(); var t = 0f
+        for (m in pool.sortedByDescending { it.score }) {
+            val len = segLen(m, style)
+            if (t + len > maxSec && cur.isNotEmpty()) { out.add(cur); cur = ArrayList(); t = 0f }
+            cur.add(m); t += len
+        }
+        if (cur.isNotEmpty()) out.add(cur)
+        return out
     }
 
     private fun autoStyle(p: List<Moment>): EditStyle {

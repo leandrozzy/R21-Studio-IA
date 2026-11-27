@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -81,16 +82,26 @@ fun copyText(ctx: Context, label: String, text: String) {
 }
 
 @Composable
-fun ProjectsScreen(onOpen: (Long) -> Unit, onReselect: (Long) -> Unit) {
+fun ProjectsScreen(onOpen: (Long) -> Unit, onReselect: (Long) -> Unit, onOpenAuto: (Long) -> Unit = {}) {
     val app = R21App.instance
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val jobs by app.dao.jobs().collectAsState(initial = emptyList())
     var confirmDelete by remember { mutableStateOf<JobEntity?>(null) }
+    val autoProjects by app.dao.autoProjects().collectAsState(initial = emptyList())
 
     Column(Modifier.fillMaxWidth().padding(12.dp)) {
         Text("Projetos e fila", style = MaterialTheme.typography.headlineMedium)
-        if (jobs.isEmpty()) Text("Nada por aqui ainda. Vá ao Estúdio, escolha um vídeo e toque em Gerar.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (autoProjects.isNotEmpty()) {
+            Text("Edição Autônoma", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            autoProjects.forEach { ap -> Card(Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { onOpenAuto(ap.id) }) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(ap.name, style = MaterialTheme.typography.titleMedium)
+                Text(br.r21.studio.auto.AutoStatus.label(ap.status) + if (ap.stage.isNotBlank() && ap.status in br.r21.studio.auto.AutoStatus.ACTIVE) " · ${ap.stage}" else "", color = MaterialTheme.colorScheme.secondary)
+                if (ap.status in br.r21.studio.auto.AutoStatus.ACTIVE) LinearProgressIndicator(progress = { ap.progress }, modifier = Modifier.fillMaxWidth())
+                if (ap.message.isNotBlank()) Text(ap.message, style = MaterialTheme.typography.bodySmall) } } }
+            Text("Edição manual", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        }
+        if (jobs.isEmpty() && autoProjects.isEmpty()) Text("Nada por aqui ainda. Vá ao Estúdio, escolha um vídeo e toque em Gerar.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(jobs, key = { it.id }) { j ->
                 Card(Modifier.fillMaxWidth()) {

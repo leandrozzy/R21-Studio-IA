@@ -83,4 +83,40 @@ class TargetTrackerTest {
         assertTrue("passe para trás cobre antes do instante inicial", cam.first().ptsUs < 60 * 1_000_000L / 30 - 500_000)
         assertTrue(cam.count { it.dx > 0 } < cam.size / 10)
     }
+
+    private fun refFrom(src: SyntheticSource, frame: Int): Appearance {
+        var out: Appearance? = null
+        src.frames(frame * 1_000_000L / src.fps, frame * 1_000_000L / src.fps) { f -> val b = src.gtBox(frame); out = Appearance.from(f, b.l * f.w, b.t * f.h, b.r * f.w, b.b * f.h); false }
+        return out!!
+    }
+
+    @Test fun findsTheAthleteFromReferencesWithoutAnyManualSelection() {
+        val src = SyntheticSource(frames = 240)
+        val ref = refFrom(src, 10)   // referência: uniforme vermelho (o outro jogador é azul)
+        val pipe = TrackingPipeline(src, TrackerConfig(), 1) { TargetTracker(OracleDetector(src)) }
+        val tr = pipe.runFromReferences(listOf(ref))
+        val (vis, bad, iou) = stats(src, tr, 0 until 240)
+        println("REF vis=$vis bad=$bad iou=$iou")
+        assertTrue("cobertura $vis", vis > 215); assertTrue("trocas $bad", bad <= 1); assertTrue("IoU $iou", iou > 0.75f)
+    }
+
+    @Test fun neverLocksOnAnotherPlayerWhenTheReferenceIsNotPresent() {
+        val src = SyntheticSource(frames = 150, absent = 0..149)   // o alvo (vermelho) nunca aparece; só o azul
+        val ref = refFrom(SyntheticSource(frames = 20), 5)
+        val tr = TrackingPipeline(src, TrackerConfig(), 1) { TargetTracker(OracleDetector(src)) }.runFromReferences(listOf(ref))
+        println("REF-ausente visível=${tr.visibleFraction}")
+        assertTrue("não pode marcar outra pessoa (${tr.visibleFraction})", tr.visibleFraction < 0.02f)
+    }
+
+    @Test fun strideEveryThirdFrameStillTracksPrecisely() {
+        val src = SyntheticSource(frames = 240)
+        val strided = object : FrameSource by src {
+            override val effectiveFrameUs get() = src.info.frameUs * 3
+            override fun frames(startUs: Long, endUs: Long, block: (AFrame) -> Boolean) { var i = 0; src.frames(startUs, endUs) { f -> if (i++ % 3 == 0) block(f) else true } }
+        }
+        val tr = TrackingPipeline(strided, TrackerConfig(), 1) { TargetTracker(OracleDetector(src)) }.runFromReferences(listOf(refFrom(src, 10)))
+        val (vis, bad, iou) = stats(src, tr, 5 until 240)
+        println("STRIDE3 vis=$vis bad=$bad iou=$iou")
+        assertTrue(vis > 215 && bad <= 1 && iou > 0.75f)
+    }
 }

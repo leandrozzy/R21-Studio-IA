@@ -110,7 +110,7 @@ private fun Root(vm: StudioViewModel, autoVm: br.r21.studio.ui.AutoViewModel, go
                 composable("auto/ref") { br.r21.studio.ui.AutoReferenceScreen { nav.popBackStack() } }
                 composable("auto/project/{id}", listOf(navArgument("id") { type = NavType.LongType })) { be -> br.r21.studio.ui.AutoProjectScreen(be.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, onHome = { nav.navigate("auto") }) }
                 composable("studio") { StudioScreen(vm, onSelect = { nav.navigate("select/$it") }, onGenerated = { nav.navigate("projects") { popUpTo("home") } }, onAthletes = { nav.navigate("athletes") }) }
-                composable("projects") { ProjectsScreen(onOpen = { nav.navigate("job/$it") }, onReselect = { nav.navigate("reselect/$it") }) }
+                composable("projects") { ProjectsScreen(onOpen = { nav.navigate("job/$it") }, onReselect = { nav.navigate("reselect/$it") }, onOpenAuto = { nav.navigate("auto/project/$it") }) }
                 composable("library") { LibraryScreen(vm) { nav.navigate("studio") } }
                 composable("settings") { SettingsScreen() }
                 composable("athletes") { AthletesScreen { nav.popBackStack() } }

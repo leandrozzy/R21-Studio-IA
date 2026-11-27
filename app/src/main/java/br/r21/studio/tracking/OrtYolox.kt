@@ -47,11 +47,13 @@ class OrtYolox private constructor(private val env: OrtEnvironment, private val 
         fun create(ctx: Context): OrtYolox? = try {
             val bytes = ctx.assets.open("models/yolox_tiny.onnx").use { it.readBytes() }
             val env = OrtEnvironment.getEnvironment()
-            val opts = OrtSession.SessionOptions().apply {
+            fun opts(xnn: Boolean) = OrtSession.SessionOptions().apply {
                 setIntraOpNumThreads(4)
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                if (xnn) addXnnpack(mapOf("intra_op_num_threads" to "4"))   // aceleração CPU (ARM NEON); cai para CPU padrão se indisponível
             }
-            OrtYolox(env, env.createSession(bytes, opts))
+            val session = try { env.createSession(bytes, opts(true)) } catch (e: Throwable) { env.createSession(bytes, opts(false)) }
+            OrtYolox(env, session)
         } catch (e: Throwable) { null }
     }
 }

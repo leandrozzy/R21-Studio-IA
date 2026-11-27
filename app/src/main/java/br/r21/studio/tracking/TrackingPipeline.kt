@@ -20,8 +20,39 @@ class TrackingPipeline(
     private val factory: () -> FrameTracker = { PlayerTracker(cfg) },
 ) {
 
+    var frameObserver: ((AFrame) -> Unit)? = null
     val balls = ArrayList<br.r21.studio.auto.BallSample>()
     val camera = ArrayList<br.r21.studio.auto.CamSample>()
+
+    /**
+     * Modo autônomo, passe único: nenhuma seleção manual. O rastreador procura pelas referências do atleta e, ao travar,
+     * segue o resto do vídeo; se travou tarde, recupera o trecho anterior com um passe curto para trás.
+     */
+    fun runFromReferences(refs: List<Appearance>, onProgress: (Float) -> Unit = {}, cancelled: () -> Boolean = { false }): Track {
+        val dur = source.info.durationUs
+        val tr = factory() as? TargetTracker ?: throw IllegalStateException("modo autônomo exige o rastreador guiado por detector")
+        val samples = ArrayList<TrackSample>()
+        var started = false
+        source.frames(0, dur + 1_000_000L) { f ->
+            if (cancelled()) throw TrackingCancelled()
+            frameObserver?.invoke(f)
+            if (!started) { tr.startFromReferences(f, refs); started = true } else samples.add(tr.step(f))
+            onProgress((f.ptsUs.toFloat() / dur.coerceAtLeast(1)).coerceIn(0f, 1f) * 0.92f)
+            true
+        }
+        val cuts = ArrayList<Long>(tr.cutsUs)
+        balls.addAll(tr.balls); camera.addAll(tr.camera)
+        val first = samples.firstOrNull { it.visible }
+        if (first != null && first.ptsUs > 1_200_000L) {
+            // trecho anterior ao travamento: passe para trás a partir da primeira detecção confirmada
+            val back = TrackingPipeline(source, cfg, 1, factory)
+            val bt = back.run(first.ptsUs, first.box, {}, cancelled, 0L, first.ptsUs)
+            samples.addAll(bt.samples.filter { it.ptsUs < first.ptsUs }); cuts.addAll(bt.cutsUs.toList())
+            balls.addAll(back.balls.filter { it.ptsUs < first.ptsUs }); camera.addAll(back.camera.filter { it.ptsUs < first.ptsUs })
+        }
+        onProgress(1f)
+        return TrackSmoother.smooth(samples, cuts.distinct().sorted().toLongArray(), source.effectiveFrameUs)
+    }
 
     fun run(t0Us: Long, box: NBox, onProgress: (Float) -> Unit = {}, cancelled: () -> Boolean = { false }, rangeStartUs: Long = 0L, rangeEndUs: Long = Long.MAX_VALUE): Track {
         val dur = minOf(source.info.durationUs, rangeEndUs)
@@ -73,7 +104,7 @@ class TrackingPipeline(
             balls.addAll(bwd.balls); camera.addAll(bwd.camera)
         }
         onProgress(1f)
-        return TrackSmoother.smooth(samples, cuts.distinct().sorted().toLongArray(), source.info.frameUs)
+        return TrackSmoother.smooth(samples, cuts.distinct().sorted().toLongArray(), source.effectiveFrameUs)
     }
 }
 

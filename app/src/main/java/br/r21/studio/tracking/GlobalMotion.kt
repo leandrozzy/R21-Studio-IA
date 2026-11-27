@@ -24,6 +24,22 @@ object GlobalMotion {
         return Small(w, h, d)
     }
 
+    /** Corte de cena entre dois quadros reduzidos: diferença média alta, ou diferença moderada + estrutura descorrelacionada. */
+    fun isCut(a: Small, b: Small): Boolean {
+        if (a.w != b.w || a.h != b.h) return false
+        var sad = 0L; var ma = 0L; var mb = 0L
+        for (i in a.d.indices) { val x = a.d[i].toInt() and 0xFF; val y = b.d[i].toInt() and 0xFF; sad += abs(x - y); ma += x; mb += y }
+        val n = a.d.size
+        val mad = sad.toFloat() / n
+        if (mad > 34f) return true
+        if (mad < 11f) return false
+        val fa = ma.toFloat() / n; val fb = mb.toFloat() / n
+        var sab = 0f; var saa = 0f; var sbb = 0f
+        for (i in a.d.indices) { val x = (a.d[i].toInt() and 0xFF) - fa; val y = (b.d[i].toInt() and 0xFF) - fb; sab += x * y; saa += x * x; sbb += y * y }
+        val corr = if (saa < 1f || sbb < 1f) 1f else sab / kotlin.math.sqrt(saa * sbb)
+        return corr < 0.35f
+    }
+
     /** Retorna (dx, dy) em pixels de Small; positivo = conteúdo moveu para a direita/baixo de a->b. */
     fun estimate(a: Small, b: Small, exclude: NBox?, maxShift: Int = 12): Pair<Float, Float> {
         val bs = 12 // bloco 12x12
