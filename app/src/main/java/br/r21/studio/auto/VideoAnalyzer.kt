@@ -45,14 +45,15 @@ class VideoAnalyzer(private val ctx: Context, private val detector: PersonDetect
     @Suppress("unused") private val unusedSeed = 0
     data class Seed(val tUs: Long, val box: NBox, val score: Float, val margin: Float)
 
-    fun cacheKey(uri: String, size: Long, durUs: Long, refsHash: String, perfTag: String): String =
-        MessageDigest.getInstance("SHA-1").digest("$uri|$size|$durUs|$refsHash|$perfTag|v$TRACKER_ENGINE_VERSION|a2".toByteArray()).joinToString("") { "%02x".format(it) }
+    fun cacheKey(uri: String, size: Long, durUs: Long, refsHash: String, perfTag: String, seedsHash: String = ""): String =
+        MessageDigest.getInstance("SHA-1").digest("$uri|$size|$durUs|$refsHash|$perfTag|$seedsHash|v$TRACKER_ENGINE_VERSION|a2".toByteArray()).joinToString("") { "%02x".format(it) }
 
     fun analyze(
         videoId: Long, uri: Uri, refs: List<Appearance>, perf: Int, onProgress: (Float, String) -> Unit, cancelled: () -> Boolean,
+        seeds: List<br.r21.studio.domain.SeedMark> = emptyList(),
     ): VideoAnalysis {
         val info = VideoProbe.probe(ctx, uri) ?: throw IllegalStateException("Vídeo ilegível ou formato não suportado.")
-        if (refs.isEmpty()) throw IllegalStateException("Cadastre ao menos uma referência do atleta (uniforme) em Edição Autônoma → Atleta.")
+        if (refs.isEmpty() && seeds.isEmpty()) throw IllegalStateException("Marque o atleta no vídeo (botão 'Marcar atleta') ou cadastre uma referência do uniforme em Edição Autônoma → Atleta.")
         // velocidade: só ~10 quadros/s são decodificados/convertidos e analisados (o resto é interpolado depois)
         val (analysisLong, stride) = when (perf) { 0 -> Pair(480, 4); 2 -> Pair(800, 2); else -> Pair(640, 3) }
         val src = MediaFrameSource(ctx, uri, info, analysisLong, stride)
@@ -62,9 +63,11 @@ class VideoAnalyzer(private val ctx: Context, private val detector: PersonDetect
         val pipe = TrackingPipeline(src, TrackerConfig(), 1) { TargetTracker(detector, TrackConfig(detEvery = if (perf == 0) 2 else 1)) }
         pipe.frameObserver = { f -> if (qi++ % 5 == 0) quality.add(QSample(f.ptsUs, sharpness(f), brightness(f))) }
         val t0 = System.currentTimeMillis()
-        val track = pipe.runFromReferences(refs, { p -> onProgress(0.88f * p, "Rastreando o atleta") }, cancelled)
+        val track = if (seeds.isNotEmpty()) pipe.runSeeds(seeds.map { Pair(it.tUs, it.box) }, { p -> onProgress(0.88f * p, "Rastreando o atleta") }, cancelled)
+                    else pipe.runFromReferences(refs, { p -> onProgress(0.88f * p, "Rastreando o atleta") }, cancelled)
+        if (seeds.isNotEmpty()) warnings.add("Rastreio a partir de ${seeds.size} ponto(s) marcado(s) por você.")
         val seconds = (System.currentTimeMillis() - t0) / 1000f
-        if (track.visibleFraction < 0.02f) warnings.add("O atleta não foi encontrado com confiança neste vídeo (nenhuma pessoa combinou com as referências de uniforme). Cadastre uma referência desse uniforme.")
+        if (track.visibleFraction < 0.02f) warnings.add(if (seeds.isEmpty()) "O atleta não foi encontrado: nenhuma pessoa combinou com as referências de uniforme (ex.: outra luz/uniforme). Use 'Marcar atleta' neste vídeo." else "O atleta não foi seguido a partir dos pontos marcados; marque mais pontos (um por corte).")
         pipe.stats.takeIf { it.isNotEmpty() }?.let { st -> warnings.add("Diagnóstico do rastreio: " + st.entries.joinToString(", ") { "${it.key}=${it.value}" }) }
         warnings.add("Análise: %.0f s para %.0f s de vídeo (%d quadros/s analisados).".format(seconds, info.durationUs / 1e6f, (1_000_000L / src.effectiveFrameUs).toInt()))
         onProgress(0.9f, "Calculando lances")

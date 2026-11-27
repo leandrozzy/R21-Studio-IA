@@ -108,7 +108,8 @@ private fun Root(vm: StudioViewModel, autoVm: br.r21.studio.ui.AutoViewModel, go
                 composable("auto/new") { br.r21.studio.ui.AutoNewProjectScreen(autoVm, onCreated = { id -> nav.navigate("auto/project/$id") { popUpTo("auto") } }, onSetup = { nav.navigate("auto/setup/$it") }, onBack = { nav.popBackStack() }) }
                 composable("auto/setup/{tab}", listOf(navArgument("tab") { type = NavType.IntType })) { be -> br.r21.studio.ui.AutoSetupScreen(be.arguments?.getInt("tab") ?: 0, onAddRef = { nav.navigate("auto/ref") }, onBack = { nav.popBackStack() }) }
                 composable("auto/ref") { br.r21.studio.ui.AutoReferenceScreen { nav.popBackStack() } }
-                composable("auto/project/{id}", listOf(navArgument("id") { type = NavType.LongType })) { be -> br.r21.studio.ui.AutoProjectScreen(be.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, onHome = { nav.navigate("auto") }) }
+                composable("auto/project/{id}", listOf(navArgument("id") { type = NavType.LongType })) { be -> br.r21.studio.ui.AutoProjectScreen(be.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, onHome = { nav.navigate("auto") }, onSeed = { nav.navigate("auto/seed/$it") }) }
+                composable("auto/seed/{vid}", listOf(navArgument("vid") { type = NavType.LongType })) { be -> AutoSeedRoute(be.arguments?.getLong("vid") ?: 0L, nav) }
                 composable("studio") { StudioScreen(vm, onSelect = { nav.navigate("select/$it") }, onGenerated = { nav.navigate("projects") { popUpTo("home") } }, onAthletes = { nav.navigate("athletes") }) }
                 composable("projects") { ProjectsScreen(onOpen = { nav.navigate("job/$it") }, onReselect = { nav.navigate("reselect/$it") }, onOpenAuto = { nav.navigate("auto/project/$it") }) }
                 composable("library") { LibraryScreen(vm) { nav.navigate("studio") } }
@@ -118,9 +119,9 @@ private fun Root(vm: StudioViewModel, autoVm: br.r21.studio.ui.AutoViewModel, go
                     val idx = be.arguments?.getInt("idx") ?: 0
                     val item = vm.items.getOrNull(idx)
                     if (item?.info == null) { LaunchedEffect(Unit) { nav.popBackStack() } } else {
-                        SelectPlayerScreen(item.uri, item.info, item.selTimeUs, item.box, "Selecionar jogador — ${item.name}", item.events,
-                            onConfirm = { t, b, ev ->
-                                vm.setSelection(idx, t, b, ev)
+                        SelectPlayerScreen(item.uri, item.info, item.selTimeUs, item.box, "Selecionar jogador — ${item.name}", item.events, item.seeds,
+                            onConfirm = { t, b, ev, sd ->
+                                vm.setSelection(idx, t, b, ev, sd)
                                 // em lote: segue direto para o próximo vídeo sem seleção
                                 val next = vm.items.indexOfFirst { it.box == null && it.info != null }
                                 if (next >= 0) nav.navigate("select/$next") { popUpTo("studio") } else nav.popBackStack()
@@ -147,11 +148,35 @@ private fun ReselectRoute(id: Long, nav: NavHostController) {
     val d = data ?: return
     val (j, info) = d
     SelectPlayerScreen(Uri.parse(j.sourceUri), info, if (j.selTimeUs >= 0) j.selTimeUs else 0, if (j.selTimeUs >= 0) NBox(j.selL, j.selT, j.selR, j.selB) else null, "Corrigir seleção — ${j.displayName}",
-        br.r21.studio.domain.JobConfig.fromJson(j.configJson).events,
-        onConfirm = { t, b, ev ->
+        br.r21.studio.domain.JobConfig.fromJson(j.configJson).events, br.r21.studio.domain.JobConfig.fromJson(j.configJson).extraSeeds,
+        onConfirm = { t, b, ev, sd ->
             scope.launch(Dispatchers.IO) {
-                app.dao.updateJob(j.copy(configJson = br.r21.studio.domain.JobConfig.fromJson(j.configJson).copy(events = ev).toJson(), selTimeUs = t, selL = b.l, selT = b.t, selR = b.r, selB = b.b, status = JobStatus.PRONTO, progress = 0f, message = "", stage = "", coverage = -1f, trackKey = ""))
+                app.dao.updateJob(j.copy(configJson = br.r21.studio.domain.JobConfig.fromJson(j.configJson).copy(events = ev, extraSeeds = sd).toJson(), selTimeUs = t, selL = b.l, selT = b.t, selR = b.r, selB = b.b, status = JobStatus.PRONTO, progress = 0f, message = "", stage = "", coverage = -1f, trackKey = ""))
                 Queue.enqueue(ctx, j.id)
+            }
+            nav.popBackStack()
+        }, onBack = { nav.popBackStack() })
+}
+
+@Composable
+private fun AutoSeedRoute(videoId: Long, nav: NavHostController) {
+    val app = R21App.instance; val ctx = androidx.compose.ui.platform.LocalContext.current; val scope = rememberCoroutineScope()
+    var data by remember { mutableStateOf<Triple<br.r21.studio.data.AutoVideoEntity, br.r21.studio.domain.VideoInfo, List<br.r21.studio.domain.SeedMark>>?>(null) }
+    LaunchedEffect(videoId) {
+        data = withContext(Dispatchers.IO) { app.dao.autoVideo(videoId)?.let { v -> VideoProbe.probe(ctx, Uri.parse(v.uri))?.let { Triple(v, it, br.r21.studio.auto.AutoSeeds.load(ctx, videoId)) } } }
+        if (data == null) nav.popBackStack()
+    }
+    val d = data ?: return
+    val (v, info, seeds) = d
+    val first = seeds.firstOrNull()
+    SelectPlayerScreen(Uri.parse(v.uri), info, first?.tUs ?: 0, first?.box, "Marcar atleta — ${v.name}", emptyList(), seeds,
+        onConfirm = { t, b, _, extra ->
+            scope.launch(Dispatchers.IO) {
+                val all = extra + br.r21.studio.domain.SeedMark(t, b.l, b.t, b.r, b.b)
+                br.r21.studio.auto.AutoSeeds.save(ctx, videoId, all)
+                // também aprende a aparência do uniforme como referência (para a busca automática em outros vídeos)
+                try { if (app.dao.refsOnce().size < 8) br.r21.studio.auto.VideoAnalyzer.appearanceAt(ctx, Uri.parse(v.uri), t, b)?.let { a ->
+                    app.dao.insertRef(br.r21.studio.data.AthleteRefEntity(label = "Marcada em ${v.name}", torso = br.r21.studio.auto.VideoAnalyzer.floatsToBytes(a.torso), legs = br.r21.studio.auto.VideoAnalyzer.floatsToBytes(a.legs))) } } catch (_: Exception) {}
             }
             nav.popBackStack()
         }, onBack = { nav.popBackStack() })

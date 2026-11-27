@@ -13,6 +13,7 @@ class SyntheticSource(
     val distractor: Boolean = true,
     val panPerFrame: Float = 0.3f,
     val absent: IntRange? = null,
+    val distractorJersey: IntArray = intArrayOf(30, 80, 220),
 ) : FrameSource {
     override val info = VideoInfo(w, h, 0, frames * 1_000_000L / fps, fps.toFloat(), false, "video/avc", 0)
 
@@ -71,7 +72,7 @@ class SyntheticSource(
                 rr = col[0] * stripe * tex; gg = col[1] * stripe * tex; bb = col[2] * stripe * tex
                 return true
             }
-            if (distractor) person(dpl, intArrayOf(30, 80, 220), 11)
+            if (distractor) person(dpl, distractorJersey, 11)
             if (absent == null || f !in absent) person(tg, intArrayOf(230, 30, 30), 5)
             if (occluderRange != null && f in occluderRange) {
                 val ox = tg.x - 40f; if (i >= ox && i < ox + 80f && j > 20) { rr = 70f; gg = 70f; bb = 75f }

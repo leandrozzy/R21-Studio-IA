@@ -105,7 +105,8 @@ fun VideoSurface(player: ExoPlayer, modifier: Modifier = Modifier) {
 @Composable
 fun SelectPlayerScreen(
     uri: Uri, info: VideoInfo, initialTimeUs: Long, initialBox: NBox?, title: String,
-    initialEvents: List<EventMark> = emptyList(), onConfirm: (Long, NBox, List<EventMark>) -> Unit, onBack: () -> Unit,
+    initialEvents: List<EventMark> = emptyList(), initialSeeds: List<br.r21.studio.domain.SeedMark> = emptyList(),
+    onConfirm: (Long, NBox, List<EventMark>, List<br.r21.studio.domain.SeedMark>) -> Unit, onBack: () -> Unit, allowMarks: Boolean = true,
 ) {
     val ctx = LocalContext.current
     val player = rememberPlayer(uri)
@@ -117,6 +118,7 @@ fun SelectPlayerScreen(
     var detStatus by remember { mutableStateOf("") }
     var detTrigger by remember { mutableIntStateOf(0) }
     var events by remember { mutableStateOf(initialEvents) }
+    var marks by remember { mutableStateOf(initialSeeds) }
     val aspect = info.aspect
     val frameMs = max(1L, info.frameUs / 1000)
 
@@ -188,10 +190,15 @@ fun SelectPlayerScreen(
         Text("Tamanho da caixa manual (só sem detecção)")
         Slider(value = size, onValueChange = { size = it; box?.let { b -> box = NBox.fromCenter(b.cx, b.cy, it * 0.42f / aspect, it).clamp() } }, valueRange = 0.05f..0.5f)
 
+        if (allowMarks) {
+            Text("Vários cortes? Marque o jogador no INÍCIO de cada corte: o app segue cada trecho a partir do seu ponto.", style = MaterialTheme.typography.titleMedium)
+            OutlinedButton(enabled = box != null, onClick = { val b = box!!; marks = (marks.filter { kotlin.math.abs(it.tUs - player.currentPosition * 1000) > 150_000 } + br.r21.studio.domain.SeedMark(player.currentPosition * 1000, b.l, b.t, b.r, b.b)).sortedBy { it.tUs } }) { Text("＋ Adicionar este ponto (novo corte)") }
+            marks.forEach { m -> Row(verticalAlignment = Alignment.CenterVertically) { Text("Ponto em ${fmtTime(m.tUs)}", Modifier.weight(1f)); TextButton(onClick = { player.seekTo(m.tUs / 1000) }) { Text("Ir") }; TextButton(onClick = { marks = marks - m }) { Text("Remover") } } }
+        }
         Text("Marcar lance confirmado neste instante (aparece no vídeo e ativa o marcador de pés)", style = MaterialTheme.typography.titleMedium)
         ChipRow(br.r21.studio.domain.Catalog.eventKinds, null, { it }) { kind ->
             val t = player.currentPosition * 1000
-            events = (events + EventMark(t, kind, kind.uppercase())).sortedBy { it.tUs }
+            events = (events + EventMark(t, kind, if (kind == "Personalizado") "" else kind.uppercase())).sortedBy { it.tUs }
         }
         events.forEach { e ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -203,7 +210,12 @@ fun SelectPlayerScreen(
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = onBack) { Text("Cancelar") }
-            Button(enabled = box != null, onClick = { player.pause(); onConfirm(player.currentPosition * 1000, box!!, events) }) { Icon(Icons.Default.Check, null); Text(" Confirmar jogador") }
+            Button(enabled = box != null || marks.isNotEmpty(), onClick = { player.pause()
+                val now = player.currentPosition * 1000
+                val cur = box?.let { br.r21.studio.domain.SeedMark(now, it.l, it.t, it.r, it.b) }
+                val all = (marks.filter { cur == null || kotlin.math.abs(it.tUs - now) > 150_000 } + listOfNotNull(cur)).sortedBy { it.tUs }
+                val primary = cur ?: all.first()
+                onConfirm(primary.tUs, primary.box, events, all.filter { it !== primary && it.tUs != primary.tUs }) }) { Icon(Icons.Default.Check, null); Text(" Confirmar jogador") }
         }
         Text("O rastreamento segue o atleta que você escolheu pelo uniforme e posição (sem reconhecimento facial). Se ele sair do quadro, o marcador some e volta quando ele reaparecer.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

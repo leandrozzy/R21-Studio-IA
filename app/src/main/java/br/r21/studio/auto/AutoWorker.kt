@@ -137,21 +137,22 @@ class AutoWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                     val uri = Uri.parse(v.uri)
                     val info = VideoProbe.probe(applicationContext, uri) ?: throw IllegalStateException("Vídeo ilegível ou formato não suportado.")
                     val an = VideoAnalyzer(applicationContext, detector)
-                    val key = an.cacheKey(v.uri, info.sizeBytes, info.durationUs, refsHash, "p$perf")  // inclui a versão do motor: análises antigas não são reaproveitadas
+                    val seeds = AutoSeeds.load(applicationContext, v.id)
+                    val key = an.cacheKey(v.uri, info.sizeBytes, info.durationUs, refsHash, "p$perf", AutoSeeds.hash(seeds))  // inclui a versão do motor: análises antigas não são reaproveitadas
                     var a = AnalysisStore.load(analysisDir, key, v.id)
                     if (a == null) {
                         state(id, AutoStatus.ANALISANDO, "Analisando ${v.name}", 0.55f * doneDur / totalDur)
                         a = an.analyze(v.id, uri, refs, perf, { p, st ->
                             val pr = 0.55f * (doneDur + share * totalDur * p) / totalDur
                             kotlinx.coroutines.runBlocking { dao.setAutoState(id, if (st.startsWith("Rastr")) AutoStatus.RASTREANDO else AutoStatus.ANALISANDO, "$st — ${v.name}", pr, "") }
-                        }, { isStopped })
+                        }, { isStopped }, seeds)
                         AnalysisStore.save(analysisDir, key, a)
                     }
                     analyses[v.id] = a
                     dao.updateAutoVideo(v.copy(status = "ANALISADO", analysisKey = key, width = info.width, height = info.height, fps = info.fps, durationUs = info.durationUs, sizeBytes = info.sizeBytes, hasAudio = info.hasAudio,
                         momentCount = a.moments.size, athleteCoverage = a.coverage, error = a.warnings.joinToString(" • ")))
                 } catch (e: CancellationException) { throw e } catch (e: VideoAnalyzer.CancelledException) { throw e } catch (e: Throwable) {
-                    dao.updateAutoVideo(v.copy(status = "FALHOU", error = e.message ?: "Falha na análise")) // lote segue
+                    dao.updateAutoVideo(v.copy(status = "FALHOU", error = "${e.javaClass.simpleName}: ${e.message ?: "sem mensagem"} @ ${e.stackTrace.firstOrNull() ?: ""}")) // lote segue
                 }
                 doneDur += share * totalDur
             }

@@ -132,6 +132,7 @@ data class JobConfig(
     val textExitBeforeEndSec: Float = 5f,
     val speedSegs: List<SpeedSeg> = emptyList(),
     val freezes: List<Freeze> = emptyList(),
+    val extraSeeds: List<SeedMark> = emptyList(),
 ) {
     fun preset(info: VideoInfo?): Preset =
         if (presetId == "auto") Presets.auto(modality, (info?.aspect ?: 0.56f) < 1f, (info?.durationUs ?: 0L) / 1e6f)
@@ -165,6 +166,7 @@ data class JobConfig(
         put("h265", h265); put("fpsCap", fpsCap)
         put("textStartSec", textStartSec.toDouble()); put("textExit", textExitBeforeEndSec.toDouble())
         put("time", Timeline.segsToJson(speedSegs, freezes))
+        put("seeds", JSONArray().apply { extraSeeds.forEach { put(JSONObject().put("t", it.tUs).put("l", it.l.toDouble()).put("tp", it.t.toDouble()).put("r", it.r.toDouble()).put("b", it.b.toDouble())) } })
     }.toString()
 
     companion object {
@@ -195,6 +197,7 @@ data class JobConfig(
                 trimStartUs = o.optLong("trimStartUs", 0L), trimEndUs = o.optLong("trimEndUs", 0L),
                 markerOnUncertain = o.optBoolean("markerOnUncertain", false), h265 = o.optBoolean("h265", false), fpsCap = o.optInt("fpsCap", 0),
                 textStartSec = o.optDouble("textStartSec", 4.0).toFloat(), textExitBeforeEndSec = o.optDouble("textExit", 5.0).toFloat(),
+                extraSeeds = o.optJSONArray("seeds")?.let { a -> (0 until a.length()).map { val e = a.getJSONObject(it); SeedMark(e.getLong("t"), e.getDouble("l").toFloat(), e.getDouble("tp").toFloat(), e.getDouble("r").toFloat(), e.getDouble("b").toFloat()) } } ?: emptyList(),
                 speedSegs = Timeline.segsFromJson(o.optJSONObject("time")).first, freezes = Timeline.segsFromJson(o.optJSONObject("time")).second,
             )
         } catch (e: Exception) { JobConfig() }
@@ -202,3 +205,8 @@ data class JobConfig(
 }
 
 data class Selection(val tUs: Long, val box: NBox)
+
+/** Ponto de seleção do atleta (um por corte): instante + caixa normalizada. */
+data class SeedMark(val tUs: Long, val l: Float, val t: Float, val r: Float, val b: Float) {
+    val box get() = NBox(l, t, r, b)
+}

@@ -134,7 +134,7 @@ fun StudioScreen(vm: StudioViewModel, onSelect: (Int) -> Unit, onGenerated: () -
             Text("Textos entram em ${"%.0f".format(cfg.textStartSec)} s"); Slider(cfg.textStartSec, { vm.config = cfg.copy(textStartSec = Math.round(it).toFloat()) }, valueRange = 0f..10f)
             Text("Textos começam a sair ${"%.0f".format(cfg.textExitBeforeEndSec)} s antes do fim"); Slider(cfg.textExitBeforeEndSec, { vm.config = cfg.copy(textExitBeforeEndSec = Math.round(it).toFloat()) }, valueRange = 1f..10f)
             Text("Lance (rótulo de abertura; nenhum evento é inventado):", style = MaterialTheme.typography.bodySmall)
-            ChipRow(Catalog.eventKinds, null, { it }) { vm.config = cfg.copy(texts = cfg.texts.copy(top = it.uppercase())) }
+            ChipRow(Catalog.eventKinds.filter { it != "Personalizado" }, null, { it }) { vm.config = cfg.copy(texts = cfg.texts.copy(top = it.uppercase())) }
         }
 
         Section("4 · Estilo") {

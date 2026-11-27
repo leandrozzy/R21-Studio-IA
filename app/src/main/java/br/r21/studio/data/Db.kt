@@ -114,6 +114,7 @@ interface R21Dao {
     suspend fun setAutoState(id: Long, s: String, stage: String, p: Float, m: String, now: Long = System.currentTimeMillis())
     @Query("DELETE FROM auto_projects WHERE id=:id") suspend fun deleteAutoProject(id: Long)
 
+    @Query("SELECT * FROM auto_videos WHERE id=:id") suspend fun autoVideo(id: Long): AutoVideoEntity?
     @Query("SELECT * FROM auto_videos WHERE projectId=:pid ORDER BY id") fun autoVideosFlow(pid: Long): Flow<List<AutoVideoEntity>>
     @Query("SELECT * FROM auto_videos WHERE projectId=:pid ORDER BY id") suspend fun autoVideos(pid: Long): List<AutoVideoEntity>
     @Insert suspend fun insertAutoVideo(v: AutoVideoEntity): Long

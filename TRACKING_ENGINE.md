@@ -9,3 +9,9 @@ Rastreador de **objeto único** guiado por **detector de pessoas** (YOLOX-tiny, 
 **Testes (sintético, lógica de associação com detector "oráculo")**: com referências, cobertura 233/240, IoU ≈ 0,99, 0 trocas; sem a referência presente, 0% de marcação; com 1 a cada 3 quadros, IoU ≈ 0,95. **Tempo no aparelho: não medido.**
 
 **Diagnóstico**: cada rastreio registra contadores (quadros, detecções, associados, descartados por uniforme/pontuação, ambíguos, perdas, reencontros), exibidos no cartão do projeto, para ajustar com dados reais.
+
+## v2.2 — multidão e vários cortes
+- **Continuidade manda** durante o rastreio: só é alvo quem ocupa a posição prevista (IoU/distância); aparência confirma. Quem está longe da previsão nunca é aceito.
+- **Outros jogadores** são acompanhados (trilhas simples) e uma detecção explicada pela trilha contínua de outro jogador não pode virar o alvo (colega de camisa igual cruzando o caminho). Teste sintético: 0 migrações e volta ao alvo certo.
+- **Vários pontos de seleção**: marque o jogador no início de cada corte; cada ponto rastreia para frente e para trás até o meio do caminho até o ponto vizinho (teste: 2 cortes, cobertura 197/200, IoU 0,99).
+- **Autônomo**: "Marcar atleta" por vídeo (pontos salvos só no aparelho) quando as referências de uniforme não combinam (ex.: outra luz/uniforme).

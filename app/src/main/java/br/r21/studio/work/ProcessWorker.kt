@@ -139,7 +139,8 @@ class ProcessWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         // --- rastreamento (com cache versionado: texto/cor não repetem a IA) ---
         val (analysisLong, stride) = analysisParams(job0, cfg0, info.durationUs)
         val box = NBox(job0.selL, job0.selT, job0.selR, job0.selB)
-        val key = cacheKey(job0, info.sizeBytes, info.durationUs, analysisLong, stride)
+        val seedList = listOf(Pair(job0.selTimeUs, box)) + cfg0.extraSeeds.map { Pair(it.tUs, it.box) }
+        val key = cacheKey(job0, info.sizeBytes, info.durationUs, analysisLong, stride) + (if (cfg0.extraSeeds.isEmpty()) "" else "_s" + cfg0.extraSeeds.joinToString("|") { "${it.tUs}${it.l}${it.t}" }.hashCode())
         val cacheFile = File(applicationContext.filesDir, "tracks/$key.trk")
         var track: Track? = if (cacheFile.exists()) TrackStore.read(cacheFile) else null
         if (track == null) {
@@ -150,7 +151,7 @@ class ProcessWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             val tcfg = when (cfg0.perf) { Perf.RAPIDO -> TrackConfig(detEvery = 2); else -> TrackConfig(detEvery = 1) }
             track = withContext(Dispatchers.Default) {
                 val pipe = TrackingPipeline(src, TrackerConfig(), 1, if (detector != null) ({ TargetTracker(detector, tcfg) }) else ({ PlayerTracker(TrackerConfig()) }))
-                val t = pipe.run(job0.selTimeUs, box, { p ->
+                val t = pipe.runSeeds(seedList, { p ->
                     val now = System.currentTimeMillis()
                     if (now - last > 700) { last = now; kotlinx.coroutines.runBlocking { dao.setProgress(id, p * 0.4f, "Rastreando jogador") } }
                 }, { !isActive() })

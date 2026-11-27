@@ -119,4 +119,24 @@ class TargetTrackerTest {
         println("STRIDE3 vis=$vis bad=$bad iou=$iou")
         assertTrue(vis > 215 && bad <= 1 && iou > 0.75f)
     }
+
+    @Test fun doesNotJumpToATeammateWithTheSameJerseyWhenTheTargetIsBrieflyMissed() {
+        // colega de camisa IGUAL cruza o caminho do alvo e o detector falha no alvo por 8 quadros: a marcação não pode migrar
+        val src = SyntheticSource(frames = 200, distractorJersey = intArrayOf(230, 30, 30), absent = 95..103)
+        val tr = TrackingPipeline(src, TrackerConfig(), 1) { TargetTracker(OracleDetector(src)) }.run(5 * 1_000_000L / 30, src.gtBox(5))
+        val (_, bad, _) = stats(src, tr, 0 until 200)
+        println("MATE bad=$bad")
+        assertTrue("migrou para o colega em $bad quadros", bad <= 2)
+        val after = stats(src, tr, 130..190)
+        assertTrue("volta ao alvo certo (${after.first})", after.first > 40 && after.third > 0.6f)
+    }
+
+    @Test fun oneSeedPerCutCoversBothClipsPrecisely() {
+        val src = SyntheticSource(frames = 200, cutAtFrame = 100)
+        val seeds = listOf(Pair(5 * 1_000_000L / 30, src.gtBox(5)), Pair(110 * 1_000_000L / 30, src.gtBox(110)))
+        val tr = TrackingPipeline(src, TrackerConfig(), 1) { TargetTracker(OracleDetector(src)) }.runSeeds(seeds)
+        val (vis, bad, iou) = stats(src, tr, 0 until 200)
+        println("SEEDS vis=$vis bad=$bad iou=$iou")
+        assertTrue("cobertura $vis", vis > 185); assertTrue("trocas $bad", bad <= 2); assertTrue("IoU $iou", iou > 0.8f)
+    }
 }

@@ -53,6 +53,11 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
     override val balls = ArrayList<br.r21.studio.auto.BallSample>()
     override val camera = ArrayList<br.r21.studio.auto.CamSample>()
     private var prevPts = -1L
+    /** Outros jogadores (constant-velocity simples) para não deixá-los 'roubar' o alvo em multidão/uniforme igual. */
+    private class Other(var cx: Float, var cy: Float, var w: Float, var h: Float, var vx: Float = 0f, var vy: Float = 0f, var age: Int = 1, var miss: Int = 0)
+    private val others = ArrayList<Other>()
+    private fun otherBox(o: Other, gx: Float, gy: Float) = floatArrayOf(o.cx + gx + o.vx - o.w / 2, o.cy + gy + o.vy - o.h / 2, o.cx + gx + o.vx + o.w / 2, o.cy + gy + o.vy + o.h / 2)
+    private fun iouPx(a: FloatArray, b: FloatArray): Float { val iw = max(0f, min(a[2], b[2]) - max(a[0], b[0])); val ih = max(0f, min(a[3], b[3]) - max(a[1], b[1])); val i = iw * ih; val u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i; return if (u <= 0f) 0f else i / u }
 
     private fun toPx(b: NBox) = floatArrayOf(b.l * fw, b.t * fh, b.r * fw, b.b * fh)
     private fun contains(b: NBox, x: Float, y: Float) = x in b.l..b.r && y in b.t..b.b
@@ -119,7 +124,7 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
             }
             detectorCalls++; inc("detecções")
             for (bl in det.lastBalls()) { val bp = toPx(bl.box); if (hypot((bp[0] + bp[2]) / 2 - priorX, (bp[1] + bp[3]) / 2 - priorY) < bh * 3.5f) balls.add(br.r21.studio.auto.BallSample(f.ptsUs, bl.box, bl.score)) }
-            val res = associate(f, dets, floatArrayOf(priorX, priorY))
+            val res = associate(f, dets, floatArrayOf(priorX, priorY), gdx, gdy)
             matched = res.first; score = res.second
         }
 
@@ -163,10 +168,11 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
 
     private fun hidden(f: AFrame): TrackSample = TrackSample(f.ptsUs, NBox.fromCenter(cx / fw, cy / fh, bw / fw, bh / fh), false, 0f, Origin.TRACKED)
 
-    private fun associate(f: AFrame, dets: List<Detection>, prior: FloatArray): Pair<Detection?, Float> {
-        if (refs.isEmpty() || dets.isEmpty()) return Pair(null, 0f)
-        class C(val d: Detection, val score: Float, val app: Float)
-        val sigma = max(bh * 0.9f, 28f)
+    private fun associate(f: AFrame, dets: List<Detection>, prior: FloatArray, gdx: Float, gdy: Float): Pair<Detection?, Float> {
+        if (refs.isEmpty() || dets.isEmpty()) { updateOthers(dets, null, gdx, gdy, f); return Pair(null, 0f) }
+        class C(val d: Detection, val score: Float, val app: Float, val iouP: Float, val dist: Float)
+        val sigma = max(bh * 0.6f, 24f)
+        val pred = floatArrayOf(prior[0] - bw / 2, prior[1] - bh / 2, prior[0] + bw / 2, prior[1] + bh / 2)
         val list = ArrayList<C>()
         for (d in dets) {
             val p = toPx(d.box)
@@ -176,23 +182,56 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
             val cand = Appearance.from(f, p[0], p[1], p[2], p[3])
             val app = refs.maxOf { it.similarity(cand) }; val torso = refs.maxOf { it.torsoSim(cand) }
             val dist = sqrt((dcx - prior[0]) * (dcx - prior[0]) + (dcy - prior[1]) * (dcy - prior[1]))
-            // uniforme muito diferente nunca é associado; durante o rastreio, quem está colado à previsão tolera luz/pose (limiar menor)
+            val iouP = iouPx(pred, p)
             val gate = if (lost) cfg.acqTorso else cfg.trackTorso
             if (torso < gate) { inc("descartados por uniforme"); continue }
-            val sinceLost = idx - lostSince
-            val pos = if (lost && !acquiring && sinceLost < 20) exp(-(dist * dist) / (2 * (sigma * (2f + 0.5f * sinceLost)) * (sigma * (2f + 0.5f * sinceLost)))) * 0.5f + 0.25f
-                      else if (lost) 0.5f else exp(-(dist * dist) / (2 * sigma * sigma))
-            val size = if (bh <= 1f || acquiring) 0.6f else min(h, bh) / max(h, bh)
-            val sc = if (lost) 0.80f * app + 0.10f * size + 0.10f * d.score else 0.50f * app + 0.32f * pos + 0.10f * size + 0.08f * d.score
-            list.add(C(d, sc, app))
+            val sc: Float
+            if (lost) {
+                val sinceLost = idx - lostSince
+                val pos = if (!acquiring && sinceLost < 60) exp(-(dist * dist) / (2 * (sigma * (3f + 0.3f * sinceLost)) * (sigma * (3f + 0.3f * sinceLost)))) else 0.5f
+                val size = if (bh <= 1f || acquiring) 0.6f else min(h, bh) / max(h, bh)
+                sc = if (!acquiring) 0.45f * app + 0.10f * size + 0.07f * d.score + 0.38f * pos else 0.70f * app + 0.10f * size + 0.10f * d.score + 0.10f * pos
+            } else {
+                // rastreio: CONTINUIDADE manda (quem ocupa a posição prevista); aparência confirma. Quem está longe da previsão não é o alvo.
+                if (iouP < 0.12f && dist > bh * 0.75f) continue
+                val size = min(h, bh) / max(h, bh)
+                sc = 0.40f * min(1f, iouP / 0.55f) + 0.30f * app + 0.15f * exp(-(dist * dist) / (2 * sigma * sigma)) + 0.08f * size + 0.07f * d.score
+            }
+            list.add(C(d, sc, app, iouP, dist))
         }
-        if (list.isEmpty()) return Pair(null, 0f)
+        if (list.isEmpty()) { updateOthers(dets, null, gdx, gdy, f); return Pair(null, 0f) }
         list.sortByDescending { it.score }
-        val best = list[0]
-        if (best.score < (if (lost) cfg.acqScore else cfg.acceptScore)) { inc("descartados por pontuação"); return Pair(null, best.score) }
-        if (lost && best.app < cfg.acqAppearance) { inc("descartados por pontuação"); return Pair(null, best.score) }
-        val second = list.drop(1).firstOrNull { it.d.box.iou(best.d.box) < 0.4f }
-        if (second != null && best.score - second.score < cfg.margin && (lost || second.app > best.app - 0.05f)) { inc("ambíguos"); return Pair(null, best.score) }
+        // quem já é explicado pela trilha contínua de OUTRO jogador (colega de camisa igual cruzando) não pode ser o alvo
+        fun claimed(c: C): Boolean {
+            val p = toPx(c.d.box)
+            val iouO = others.filter { it.age >= 3 }.maxOfOrNull { iouPx(otherBox(it, gdx, gdy), p) } ?: 0f
+            return iouO > 0.55f && (lost || iouO >= c.iouP - 0.1f)
+        }
+        val freeList = list.filter { !claimed(it) }
+        if (freeList.isEmpty()) { updateOthers(dets, null, gdx, gdy, f); return Pair(null, list[0].score) }
+        val best = freeList[0]
+        if (best.score < (if (lost) cfg.acqScore else cfg.acceptScore)) { inc("descartados por pontuação"); updateOthers(dets, null, gdx, gdy, f); return Pair(null, best.score) }
+        if (lost && best.app < cfg.acqAppearance) { inc("descartados por pontuação"); updateOthers(dets, null, gdx, gdy, f); return Pair(null, best.score) }
+        val second = freeList.firstOrNull { it !== best && it.d.box.iou(best.d.box) < 0.4f }
+        if (lost && second != null && best.score - second.score < cfg.margin && !(!acquiring && best.dist < bh * 1.6f && second.dist > bh * 3f)) { inc("ambíguos"); updateOthers(dets, null, gdx, gdy, f); return Pair(null, best.score) }
+        updateOthers(dets, best.d, gdx, gdy, f)
         return Pair(best.d, best.score)
+    }
+
+    /** Atualiza as trilhas dos outros jogadores com as detecções que NÃO foram escolhidas como alvo. */
+    private fun updateOthers(dets: List<Detection>, chosen: Detection?, gdx: Float, gdy: Float, f: AFrame) {
+        val free = dets.filter { it !== chosen }.map { it to toPx(it.box) }.toMutableList()
+        val used = HashSet<Other>()
+        for (o in others) {
+            val ob = otherBox(o, gdx, gdy)
+            val m = free.maxByOrNull { iouPx(ob, it.second) }
+            if (m != null && iouPx(ob, m.second) >= 0.25f) {
+                val p = m.second; val ncx = (p[0] + p[2]) / 2; val ncy = (p[1] + p[3]) / 2
+                o.vx = 0.6f * o.vx + 0.4f * (ncx - o.cx - gdx); o.vy = 0.6f * o.vy + 0.4f * (ncy - o.cy - gdy)
+                o.cx = ncx; o.cy = ncy; o.w = p[2] - p[0]; o.h = p[3] - p[1]; o.age++; o.miss = 0; used.add(o); free.remove(m)
+            } else { o.miss++; o.cx += gdx + o.vx; o.cy += gdy + o.vy }
+        }
+        others.removeAll { it.miss > 8 }
+        for ((_, p) in free) if (others.size < 14) others.add(Other((p[0] + p[2]) / 2, (p[1] + p[3]) / 2, p[2] - p[0], p[3] - p[1]))
     }
 }

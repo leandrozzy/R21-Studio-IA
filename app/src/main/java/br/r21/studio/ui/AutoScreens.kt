@@ -305,7 +305,7 @@ fun AutoReferenceScreen(onDone: () -> Unit) {
             TextButton(onClick = onDone) { Text("Cancelar") }
         }
     } else {
-        SelectPlayerScreen(u, inf, 0, null, "Toque no atleta (referência)", emptyList(), onConfirm = { t, box, _ ->
+        SelectPlayerScreen(u, inf, 0, null, "Toque no atleta (referência)", emptyList(), emptyList(), allowMarks = false, onConfirm = { t, box, _, _ ->
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     val bmp = VideoAnalyzer.grab(ctx, u, t) ?: return@withContext false

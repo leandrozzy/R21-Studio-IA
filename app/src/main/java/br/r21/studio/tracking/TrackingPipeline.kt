@@ -56,6 +56,26 @@ class TrackingPipeline(
         return TrackSmoother.smooth(samples, cuts.distinct().sorted().toLongArray(), source.effectiveFrameUs)
     }
 
+    /**
+     * Vários pontos de seleção (um por corte): cada ponto rastreia para frente e para trás até o meio do caminho até o ponto vizinho.
+     * É o equivalente a "no início de cada corte eu seleciono o jogador e o app segue".
+     */
+    fun runSeeds(seeds: List<Pair<Long, NBox>>, onProgress: (Float) -> Unit = {}, cancelled: () -> Boolean = { false }): Track {
+        val sorted = seeds.sortedBy { it.first }
+        if (sorted.size == 1) return run(sorted[0].first, sorted[0].second, onProgress, cancelled)
+        val samples = ArrayList<TrackSample>(); val cuts = ArrayList<Long>()
+        for ((i, sd) in sorted.withIndex()) {
+            val rs = if (i == 0) 0L else (sorted[i - 1].first + sd.first) / 2
+            val re = if (i == sorted.size - 1) Long.MAX_VALUE else (sd.first + sorted[i + 1].first) / 2
+            val sub = TrackingPipeline(source, cfg, frameStride, factory)
+            val t = sub.run(sd.first, sd.second, { p -> onProgress((i + p) / sorted.size) }, cancelled, rs, re)
+            samples.addAll(t.samples.filter { it.ptsUs in rs..re }); cuts.addAll(t.cutsUs.toList())
+            balls.addAll(sub.balls); camera.addAll(sub.camera); sub.stats.forEach { (k, v) -> stats[k] = (stats[k] ?: 0) + v }
+        }
+        onProgress(1f)
+        return TrackSmoother.smooth(samples.distinctBy { it.ptsUs }, cuts.distinct().sorted().toLongArray(), source.effectiveFrameUs)
+    }
+
     fun run(t0Us: Long, box: NBox, onProgress: (Float) -> Unit = {}, cancelled: () -> Boolean = { false }, rangeStartUs: Long = 0L, rangeEndUs: Long = Long.MAX_VALUE): Track {
         val dur = minOf(source.info.durationUs, rangeEndUs)
         val samples = ArrayList<TrackSample>()

@@ -105,7 +105,7 @@ fun AutoNewProjectScreen(vm: AutoViewModel, onCreated: (Long) -> Unit, onSetup: 
 }
 
 @Composable
-fun AutoProjectScreen(projectId: Long, onBack: () -> Unit, onHome: () -> Unit) {
+fun AutoProjectScreen(projectId: Long, onBack: () -> Unit, onHome: () -> Unit, onSeed: (Long) -> Unit = {}) {
     val app = R21App.instance; val ctx = LocalContext.current; val scope = rememberCoroutineScope()
     val proj by app.dao.autoProjectFlow(projectId).collectAsState(initial = null)
     val videos by app.dao.autoVideosFlow(projectId).collectAsState(initial = emptyList())
@@ -124,6 +124,7 @@ fun AutoProjectScreen(projectId: Long, onBack: () -> Unit, onHome: () -> Unit) {
             if (active || p.status == AutoStatus.PAUSADO) LinearProgressIndicator(progress = { p.progress }, modifier = Modifier.fillMaxWidth())
             if (p.message.isNotBlank()) Text(p.message, style = MaterialTheme.typography.bodySmall)
             Text("Etapas: importado → analisando → rastreando → planejando → gráficos → renderizando → validando → concluído", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!active && videos.isNotEmpty()) Button(onClick = { scope.launch(Dispatchers.IO) { app.dao.setAutoState(p.id, AutoStatus.IMPORTADO, "Na fila", 0f, ""); AutoQueue.enqueue(ctx, p.id, "full") } }) { Text("Analisar de novo (usa as marcações)") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (active) { OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { app.dao.setAutoState(p.id, AutoStatus.PAUSADO, "Pausado", p.progress, "Pausado pelo usuário. Retome quando quiser."); AutoQueue.cancel(ctx, p.id) } }) { Text("Pausar") }
                     OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { app.dao.setAutoState(p.id, AutoStatus.CANCELADO, "Cancelado", 0f, ""); AutoQueue.cancel(ctx, p.id) } }) { Text("Cancelar") } }
@@ -132,7 +133,10 @@ fun AutoProjectScreen(projectId: Long, onBack: () -> Unit, onHome: () -> Unit) {
         }
         Section("Vídeos (${videos.size})") {
             videos.forEach { v ->
+                val nSeeds = remember(v.id, p.updatedAt) { br.r21.studio.auto.AutoSeeds.load(ctx, v.id).size }
                 Column { Text(v.name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                    Row(verticalAlignment = Alignment.CenterVertically) { OutlinedButton(enabled = !active, onClick = { onSeed(v.id) }) { Text(if (nSeeds > 0) "Marcar atleta ($nSeeds ponto(s))" else "Marcar atleta") }
+                        if (nSeeds > 0) TextButton(enabled = !active, onClick = { br.r21.studio.auto.AutoSeeds.save(ctx, v.id, emptyList()); msg = "Marcações removidas. Analise de novo." }) { Text("Limpar") } }
                     Text("${v.status}" + (if (v.momentCount > 0 || v.status == "ANALISADO") " · ${v.momentCount} lance(s) candidato(s)" else "") + (if (v.athleteCoverage >= 0) " · atleta em ${(v.athleteCoverage * 100).toInt()}% do vídeo" else ""), style = MaterialTheme.typography.bodySmall)
                     if (v.error.isNotBlank()) Text(v.error, style = MaterialTheme.typography.bodySmall, color = if (v.status == "FALHOU") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary) }
             }

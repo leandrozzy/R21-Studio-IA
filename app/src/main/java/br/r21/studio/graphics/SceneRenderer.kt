@@ -176,6 +176,7 @@ class SceneRenderer(
 
         // 5) eventos confirmados (aparecem no instante do lance)
         if (doClip) for (e in cfg.events) {
+            if (e.kind == "Personalizado" && e.text.isBlank()) continue
             val et = (srcUs - e.tUs + 200_000L) / 1e6f
             if (et in 0f..2.0f && kind != br.r21.studio.domain.PieceKind.REPLAY) {
                 val txt = e.text.ifBlank { e.kind }.uppercase()
