@@ -70,4 +70,17 @@ class TargetTrackerTest {
         println("D bad=$bad after=$after cuts=${tr.cutsUs.toList()}")
         assertTrue(tr.cutsUs.isNotEmpty()); assertTrue("trocas $bad", bad <= 2); assertTrue("reencontra (${after.first})", after.first > 35 && after.third > 0.6f)
     }
+
+    @Test fun recordsCameraMotionInForwardTimeForBothPasses() {
+        val src = SyntheticSource(frames = 120, panPerFrame = 2.0f)
+        val pipe = TrackingPipeline(src, TrackerConfig(), 1) { TargetTracker(OracleDetector(src)) }
+        pipe.run(60 * 1_000_000L / 30, src.gtBox(60))
+        val cam = pipe.camera.sortedBy { it.ptsUs }
+        println("camera n=${cam.size} mean dx=${cam.map { it.dx }.average()} esperado=${-2.0 / 320}")
+        assertTrue(cam.size > 100)
+        val mean = cam.map { it.dx }.average().toFloat()
+        assertTrue("o conteúdo anda para a esquerda (dx<0) em ambos os passes: $mean", mean < -0.003f && mean > -0.011f)
+        assertTrue("passe para trás cobre antes do instante inicial", cam.first().ptsUs < 60 * 1_000_000L / 30 - 500_000)
+        assertTrue(cam.count { it.dx > 0 } < cam.size / 10)
+    }
 }

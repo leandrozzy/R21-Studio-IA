@@ -14,6 +14,9 @@ class OrtYolox private constructor(private val env: OrtEnvironment, private val 
     private val size = 416
     private val input = FloatArray(3 * size * size)
     private val inputName = session.inputNames.first()
+    private val balls = ArrayList<FloatArray>()
+    private var frameRef: AFrame? = null
+    override fun lastBalls(): List<Detection> = frameRef?.let { f -> YoloxCodec.toDetections(balls, f).filter { it.box.w < 0.12f } } ?: emptyList()
 
     private fun infer(f: AFrame, r: FloatArray): List<FloatArray> {
         val lb = YoloxCodec.preprocess(f, r[0], r[1], r[2], r[3], size, input)
@@ -21,20 +24,24 @@ class OrtYolox private constructor(private val env: OrtEnvironment, private val 
             session.run(mapOf(inputName to t)).use { res ->
                 val fb = (res[0] as OnnxTensor).floatBuffer
                 val raw = FloatArray(fb.remaining()); fb.get(raw)
+                balls.addAll(YoloxCodec.decodeClass(raw, size, lb, 32, 0.25f))
                 return YoloxCodec.decode(raw, size, lb)
             }
         }
     }
 
     @Synchronized override fun detectFull(f: AFrame): List<Detection> {
+        balls.clear(); frameRef = f
         val all = ArrayList<FloatArray>()
         all.addAll(infer(f, floatArrayOf(0f, 0f, f.w.toFloat(), f.h.toFloat())))
         for (t in YoloxCodec.tiles(f.w, f.h)) all.addAll(infer(f, t))
         return YoloxCodec.toDetections(YoloxCodec.nms(all, 0.5f), f)
     }
 
-    @Synchronized override fun detectRoi(f: AFrame, roi: NBox): List<Detection> =
-        YoloxCodec.toDetections(infer(f, YoloxCodec.roiSquare(f, roi)), f)
+    @Synchronized override fun detectRoi(f: AFrame, roi: NBox): List<Detection> {
+        balls.clear(); frameRef = f
+        return YoloxCodec.toDetections(infer(f, YoloxCodec.roiSquare(f, roi)), f)
+    }
 
     companion object {
         fun create(ctx: Context): OrtYolox? = try {

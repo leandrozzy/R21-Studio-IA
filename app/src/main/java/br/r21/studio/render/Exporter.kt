@@ -230,7 +230,7 @@ object Exporter {
         return ExportOutcome(result.width, result.height, result.durationMs, p.outFile.length(), vMime, note.trim())
     }
 
-    private suspend fun runTransformer(
+    suspend fun runTransformer(
         ctx: Context, composition: Composition, encoderFactory: DefaultEncoderFactory, vMime: String, out: File, onProgress: (Float) -> Unit,
     ): ExportResult = withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { cont: CancellableContinuation<ExportResult> ->
@@ -262,7 +262,7 @@ object Exporter {
         }
     }
 
-    private fun hasEncoder(mime: String): Boolean =
+    fun hasEncoder(mime: String): Boolean =
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { it.isEncoder && it.supportedTypes.any { t -> t.equals(mime, true) } }
 
     /** Efeitos sonoros sincronizados aos elementos gráficos (tempos no vídeo exportado). */

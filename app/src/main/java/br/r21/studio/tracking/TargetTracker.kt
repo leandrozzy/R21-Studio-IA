@@ -5,6 +5,7 @@ import br.r21.studio.domain.Origin
 import br.r21.studio.domain.TrackSample
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -39,6 +40,9 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
     private var probe: NBox? = null; private var probeCount = 0
     private var hiddenRun = 0
     var detectorCalls = 0; private set
+    override val balls = ArrayList<br.r21.studio.auto.BallSample>()
+    override val camera = ArrayList<br.r21.studio.auto.CamSample>()
+    private var prevPts = -1L
 
     private fun toPx(b: NBox) = floatArrayOf(b.l * fw, b.t * fh, b.r * fw, b.b * fh)
 
@@ -54,7 +58,7 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
         cx = (p[0] + p[2]) / 2; cy = (p[1] + p[3]) / 2; bw = p[2] - p[0]; bh = p[3] - p[1]
         ref = Appearance.from(f, p[0], p[1], p[2], p[3])
         pt.init(f, b)
-        prevSmall = GlobalMotion.shrink(f)
+        prevSmall = GlobalMotion.shrink(f); prevPts = f.ptsUs
         vx = 0f; vy = 0f; lost = false; lastDetIdx = idx; cutsSeen = pt.cutsUs.size
         return TrackSample(f.ptsUs, b, true, 1f, Origin.USER)
     }
@@ -73,6 +77,12 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
             gdx = g.first * k; gdy = g.second * k
         }
         prevSmall = small
+        if (ps != null) {
+            val backward = prevPts >= 0 && f.ptsUs < prevPts
+            // forma "para frente no tempo": amostra no instante anterior com o deslocamento do conteúdo anterior->posterior
+            camera.add(br.r21.studio.auto.CamSample(if (backward) f.ptsUs else prevPts, (if (backward) -gdx else gdx) / f.w, (if (backward) -gdy else gdy) / f.h))
+        }
+        prevPts = f.ptsUs
 
         // ponte NCC (só enquanto não perdido); sempre executa para detectar cortes de cena
         if (!lost) pt.shift(gdx, gdy)
@@ -83,7 +93,7 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
 
         val bridgeOk = !lost && !pt.isLost && bridge.visible
         val sinceDet = idx - lastDetIdx
-        val needDet = if (lost) (idx - lastDetIdx >= (if (idx - lostSince > 90) cfg.reacqEvery * 2 else cfg.reacqEvery) || cut)
+        val needDet = if (lost) (idx - lastDetIdx >= (if (idx - lostSince > 90) cfg.reacqEvery * 3 else cfg.reacqEvery) || cut)
         else (sinceDet >= cfg.detEvery || !bridgeOk)
 
         var matched: Detection? = null
@@ -97,6 +107,7 @@ class TargetTracker(private val det: PersonDetector, private val cfg: TrackConfi
                 det.detectRoi(f, NBox.fromCenter(prior[0] / f.w, prior[1] / f.h, rw, rh).clamp())
             }
             detectorCalls++
+            for (bl in det.lastBalls()) { val bp = toPx(bl.box); if (hypot((bp[0] + bp[2]) / 2 - prior[0], (bp[1] + bp[3]) / 2 - prior[1]) < bh * 3.5f) balls.add(br.r21.studio.auto.BallSample(f.ptsUs, bl.box, bl.score)) }
             val res = associate(f, dets, prior)
             matched = res.first; score = res.second; appScore = res.third
         }

@@ -2,6 +2,7 @@ package br.r21.studio.auto
 
 import br.r21.studio.domain.NBox
 import br.r21.studio.domain.Origin
+import br.r21.studio.domain.PieceKind
 import br.r21.studio.domain.Track
 import br.r21.studio.domain.TrackSample
 import org.junit.Assert.*
@@ -174,5 +175,19 @@ class DirectorTest {
         val issues = PlanValidator.validate(bad, videos)
         assertTrue(issues.any { it.error && "gol" in it.message.lowercase() }); assertTrue(issues.any { it.error && "50 fps" in it.message })
         assertEquals(bad, EditPlan.fromJson(bad.toJson()))
+    }
+}
+
+class PlanRendererTimelineTest {
+    @Test fun buildsContiguousPiecesWithCorrectOutputTimes() {
+        val plan = EditPlan(1, OutKind.SHORT, "t", "9:16", "s", listOf(
+            PlanSegment(1, 1_000_000, 5_000_000, 3_000_000, 1f, "VELOCIDADE", 0.8f, 0.9f, "r", "VELOCIDADE"),
+            PlanSegment(2, 2_000_000, 4_000_000, 3_000_000, 0.5f, "FINALIZACAO", 0.8f, 0.9f, "r", "", true),
+            PlanSegment(2, 10_000_000, 13_000_000, 11_000_000, 1f, "NAO", 0.3f, 0.9f, "r", "")), null, "none", "none")
+        val p = PlanRenderer.buildPieces(plan, 0, 0, null, null)
+        assertEquals(3, p.size)
+        assertEquals(0L, p[0].outStart); assertEquals(4_000_000L, p[1].outStart); assertEquals(8_000_000L, p[2].outStart)
+        assertEquals(11_000_000L, p.sumOf { it.outDur }); assertEquals(PieceKind.REPLAY, p[1].pieceKind)
+        assertEquals(plan.durationUs, p.sumOf { it.outDur })
     }
 }

@@ -16,12 +16,12 @@ class AudioPlacement(val pcm: ShortArray, val startSec: Float, val gain: Float =
 object AudioMix {
     const val SR = 44100
 
-    class Result(val pcm: ShortArray, val peak: Float, val musicGainDb: Float, val duckedFraction: Float)
+    class Result(val pcm: ShortArray, val peak: Float, val musicGainDb: Float, val duckedFraction: Float, val norm: Float = 1f)
 
     private fun rms(a: ShortArray): Float { if (a.isEmpty()) return 0f; var s = 0.0; for (v in a) s += v.toDouble() * v; return (sqrt(s / a.size) / 32768.0).toFloat() }
 
     fun mix(durationSec: Float, original: List<AudioPlacement>, music: AudioPlacement?, effects: List<AudioPlacement>,
-            targetMusicRms: Float = 0.12f, duckDepth: Float = 0.65f): Result {
+            targetMusicRms: Float = 0.12f, duckDepth: Float = 0.65f, normOverride: Float? = null): Result {
         val total = (durationSec * SR).toInt()
         val out = FloatArray(total * 2)
         // 1) original
@@ -34,10 +34,11 @@ object AudioMix {
             origEnv[i] = if (b > a) sqrt(s / (2 * (b - a))) else 0f
         }
         // 2) trilha normalizada + ducking
-        var gainDb = 0f; var ducked = 0
+        var gainDb = 0f; var ducked = 0; var usedNorm = 1f
         if (music != null) {
             val r = rms(music.pcm)
-            val norm = if (r > 1e-4f) (targetMusicRms / r).coerceIn(0.1f, 6f) else 1f
+            val norm = normOverride ?: if (r > 1e-4f) (targetMusicRms / r).coerceIn(0.1f, 6f) else 1f
+            usedNorm = norm
             gainDb = 20f * kotlin.math.log10(norm * music.gain)
             var duck = 1f
             val mp = music.pcm; val start = (music.startSec * SR).toInt()
@@ -66,7 +67,7 @@ object AudioMix {
             peak = max(peak, abs(v))
             pcm[i] = (v * 32767f).toInt().coerceIn(-32767, 32767).toShort()
         }
-        return Result(pcm, peak, gainDb, if (total == 0) 0f else ducked.toFloat() / total)
+        return Result(pcm, peak, gainDb, if (total == 0) 0f else ducked.toFloat() / total, usedNorm)
     }
 
     private fun place(out: FloatArray, p: AudioPlacement, sr: Int) {

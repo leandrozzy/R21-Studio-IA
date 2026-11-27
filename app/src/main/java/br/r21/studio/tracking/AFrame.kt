@@ -20,6 +20,8 @@ interface FrameSource {
 /** Rastreador de quadro a quadro (inicializado pelo usuário). */
 interface FrameTracker {
     val cutsUs: MutableList<Long>
+    val balls: MutableList<br.r21.studio.auto.BallSample> get() = mutableListOf()
+    val camera: MutableList<br.r21.studio.auto.CamSample> get() = mutableListOf()
     fun init(f: AFrame, box: br.r21.studio.domain.NBox): br.r21.studio.domain.TrackSample
     fun step(f: AFrame): br.r21.studio.domain.TrackSample
 }

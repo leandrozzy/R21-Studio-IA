@@ -94,19 +94,20 @@ class SceneRenderer(
      * Desenha o quadro de saída W x H. srcUs = tempo na origem (rastreamento/eventos); outUs = tempo no vídeo
      * exportado (textos/entradas/saídas); kind = tipo do trecho (normal/lenta/replay/congelado).
      */
-    fun draw(c: Canvas, W: Int, H: Int, srcUs: Long, outUs: Long, kind: Int): Boolean {
+    fun draw(c: Canvas, W: Int, H: Int, srcUs: Long, outUs: Long, kind: Int, doClip: Boolean = true, doGlobal: Boolean = true, markerRelUs: Long = outUs): Boolean {
         drew = false
         val tUs = srcUs
         val w = W.toFloat(); val h = H.toFloat()
         val u = min(w, h * 0.5625f)
         val tSec = outUs / 1e6f
         val tRel = outUs / 1e6f
+        val markerRel = markerRelUs / 1e6f
         val region = plan.region(tUs)
         val portrait = w / h < 0.75f
         val safe = cfg.safeZones && portrait
 
         // 1) fundo gráfico nas faixas fora do vídeo
-        if (plan.mode == Framing.FIT_GRAPHIC) {
+        if (doClip && plan.mode == Framing.FIT_GRAPHIC) {
             val vl = plan.toOutX(0f, region, w); val vr = plan.toOutX(1f, region, w)
             val vt = plan.toOutY(0f, region, h); val vb = plan.toOutY(1f, region, h)
             if (vl > 1f || vt > 1f || vr < w - 1f || vb < h - 1f) {
@@ -124,8 +125,8 @@ class SceneRenderer(
 
         // 2) rastreamento: indicador (some quando o atleta sai do quadro) e pés (só em lances marcados)
         val st = if (tUs in clipStartUs..clipEndUs) track?.stateAt(tUs) else null
-        if (st != null && marker != MarkerMode.OFF) {
-            val lv = MarkerLogic.level(marker, tRel, eventsRel, st.conf)
+        if (doClip && st != null && marker != MarkerMode.OFF) {
+            val lv = MarkerLogic.level(marker, markerRel, eventsRel, st.conf)
             val a = st.alpha * lv.alpha
             val b = st.box
             val cx = plan.toOutX(b.cx, region, w)
@@ -150,7 +151,7 @@ class SceneRenderer(
 
         // 3) tarja do nome no rodapé: permanece do textStart até começar a sair (textExit)
         val pc = plateContent
-        if (pc != null && cfg.plateMode != PlateMode.OFF && tRel >= textStart && tRel <= textExit + 0.6f) {
+        if (doGlobal && pc != null && cfg.plateMode != PlateMode.OFF && tRel >= textStart && tRel <= textExit + 0.6f) {
             val (pw0, ph) = plates.measure(u, pc)
             val enter = Ease.c((tRel - textStart) / 0.5f); val exit = Ease.c((tRel - textExit) / 0.5f)
             var pw = pw0
@@ -169,12 +170,12 @@ class SceneRenderer(
 
         // 4) texto superior: mesma janela da tarja, na parte de cima
         val top = cfg.texts.top.trim()
-        if (top.isNotEmpty() && tRel >= textStart && tRel <= textExit + 0.6f) {
+        if (doGlobal && top.isNotEmpty() && tRel >= textStart && tRel <= textExit + 0.6f) {
             topText(c, w, h, u, top, Ease.c((tRel - textStart) / 0.5f), Ease.c((tRel - textExit) / 0.5f), if (safe) h * 0.12f else h * 0.07f, false)
         }
 
         // 5) eventos confirmados (aparecem no instante do lance)
-        for (e in cfg.events) {
+        if (doClip) for (e in cfg.events) {
             val et = (srcUs - e.tUs + 200_000L) / 1e6f
             if (et in 0f..2.0f && kind != br.r21.studio.domain.PieceKind.REPLAY) {
                 val txt = e.text.ifBlank { e.kind }.uppercase()
@@ -183,7 +184,7 @@ class SceneRenderer(
         }
 
         // 6) rótulo de replay / câmera lenta
-        if (kind == br.r21.studio.domain.PieceKind.REPLAY || kind == br.r21.studio.domain.PieceKind.SLOW) {
+        if (doClip && (kind == br.r21.studio.domain.PieceKind.REPLAY || kind == br.r21.studio.domain.PieceKind.SLOW)) {
             drew = true
             val lbl = if (kind == br.r21.studio.domain.PieceKind.REPLAY) "REPLAY" else "CÂMERA LENTA"
             val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.extra; textSize = u * 0.07f }
@@ -195,12 +196,12 @@ class SceneRenderer(
         }
 
         // 7) abertura / encerramento sobre o vídeo
-        if (introOn && tRel in 0f..introSec) {
+        if (doGlobal && introOn && tRel in 0f..introSec) {
             drew = true
             cards.intro(c, introStyle, w, h, u, tRel / introSec, introSec, palette,
                 CardContent(cfg.texts.name.ifBlank { "R21" }, cfg.texts.introLine, modality.label, mono, ""))
         }
-        if (outroOn && tRel >= clipDur - outroSec && tRel <= clipDur + 0.05f) {
+        if (doGlobal && outroOn && tRel >= clipDur - outroSec && tRel <= clipDur + 0.05f) {
             drew = true
             cards.outro(c, outroStyle, w, h, u, ((tRel - (clipDur - outroSec)) / outroSec).coerceIn(0f, 1f), outroSec, palette,
                 CardContent("", cfg.texts.social.ifBlank { cfg.texts.club }, "", mono, cfg.texts.outroLine.ifBlank { "ACOMPANHE A EVOLUÇÃO" }))
@@ -241,5 +242,30 @@ class SceneRenderer(
         val ly = y + size * 0.8f + (lines.size - 1) * lh + size * 0.14f
         c.drawRect(cx - uw, ly, cx + uw, ly + size * 0.07f, p)
         c.restore()
+    }
+
+    /** Rótulo de lance (apenas com confiança alta; nunca "gol"): entra rápido e sai, na parte superior. */
+    fun drawLabel(c: Canvas, W: Int, H: Int, text: String, localSec: Float): Boolean {
+        if (text.isBlank() || localSec !in 0f..2.2f) return false
+        val w = W.toFloat(); val h = H.toFloat(); val u = min(w, h * 0.5625f)
+        topText(c, w, h, u * 0.9f, text, Ease.c(localSec / 0.3f), Ease.c((localSec - 1.7f) / 0.4f), if (cfg.safeZones && w / h < 0.75f) h * 0.2f else h * 0.12f, true)
+        return true
+    }
+
+    /** Transição esportiva entre cortes: faixa diagonal que varre a tela; o corte ocorre quando ela cobre o quadro (p = 0,5). */
+    fun drawTransition(c: Canvas, W: Int, H: Int, p: Float): Boolean {
+        if (p <= 0f || p >= 1f) return false
+        val w = W.toFloat(); val h = H.toFloat()
+        val bandW = w * 1.6f
+        val x = -bandW + (w + bandW * 2f) * Ease.inOut(p) - bandW * 0.15f
+        val pt = Paint(Paint.ANTI_ALIAS_FLAG)
+        val path = Path()
+        path.moveTo(x, h); path.lineTo(x + bandW, h); path.lineTo(x + bandW + h * 0.35f, 0f); path.lineTo(x + h * 0.35f, 0f); path.close()
+        pt.color = argb(palette.secondary, 0.96f); c.drawPath(path, pt)
+        val path2 = Path(); val sw = w * 0.07f
+        path2.moveTo(x + bandW, h); path2.lineTo(x + bandW + sw, h); path2.lineTo(x + bandW + sw + h * 0.35f, 0f); path2.lineTo(x + bandW + h * 0.35f, 0f); path2.close()
+        pt.color = palette.primary; c.drawPath(path2, pt)
+        drew = true
+        return true
     }
 }

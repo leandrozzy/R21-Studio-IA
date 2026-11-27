@@ -14,6 +14,8 @@ interface PersonDetector {
     fun detectFull(f: AFrame): List<Detection>
     /** Procura pessoas apenas dentro de uma região (caixa normalizada), com resolução efetiva maior. */
     fun detectRoi(f: AFrame, roi: NBox): List<Detection>
+    /** Bolas ('sports ball', COCO 32) vistas na última chamada de detecção (evidência auxiliar de baixa confiança). */
+    fun lastBalls(): List<Detection> = emptyList()
 }
 
 /**
@@ -47,6 +49,27 @@ object YoloxCodec {
             }
         }
         return Letterbox(scale, rx0, ry0, rw, rh)
+    }
+
+    /** Decodifica uma classe qualquer (ex.: 32 = bola) com limiar próprio. */
+    fun decodeClass(raw: FloatArray, size: Int, lb: Letterbox, cls: Int, minScore: Float): List<FloatArray> {
+        val strides = intArrayOf(8, 16, 32)
+        val cands = ArrayList<FloatArray>()
+        var off = 0
+        for (st in strides) {
+            val n = size / st
+            for (gy in 0 until n) for (gx in 0 until n) {
+                val b = off * 85
+                val sc = raw[b + 4] * raw[b + 5 + cls]
+                if (sc >= minScore) {
+                    val cx = (raw[b] + gx) * st; val cy = (raw[b + 1] + gy) * st
+                    val w = exp(raw[b + 2]) * st; val h = exp(raw[b + 3]) * st
+                    cands.add(floatArrayOf(lb.x0 + (cx - w / 2) / lb.scale, lb.y0 + (cy - h / 2) / lb.scale, lb.x0 + (cx + w / 2) / lb.scale, lb.y0 + (cy + h / 2) / lb.scale, sc))
+                }
+                off++
+            }
+        }
+        return nms(cands, 0.45f)
     }
 
     /** Decodifica a saída bruta; retorna caixas em px do AFrame (x0,y0,x1,y1,score) já após NMS. */

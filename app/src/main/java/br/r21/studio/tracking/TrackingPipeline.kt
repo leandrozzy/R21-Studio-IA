@@ -20,8 +20,11 @@ class TrackingPipeline(
     private val factory: () -> FrameTracker = { PlayerTracker(cfg) },
 ) {
 
-    fun run(t0Us: Long, box: NBox, onProgress: (Float) -> Unit = {}, cancelled: () -> Boolean = { false }): Track {
-        val dur = source.info.durationUs
+    val balls = ArrayList<br.r21.studio.auto.BallSample>()
+    val camera = ArrayList<br.r21.studio.auto.CamSample>()
+
+    fun run(t0Us: Long, box: NBox, onProgress: (Float) -> Unit = {}, cancelled: () -> Boolean = { false }, rangeStartUs: Long = 0L, rangeEndUs: Long = Long.MAX_VALUE): Track {
+        val dur = minOf(source.info.durationUs, rangeEndUs)
         val samples = ArrayList<TrackSample>()
         val cuts = ArrayList<Long>()
         var initFrame: AFrame? = null
@@ -43,18 +46,18 @@ class TrackingPipeline(
             onProgress(fwdShare * ((f.ptsUs - t0Us).toFloat() / span).coerceIn(0f, 1f))
             true
         }
-        cuts.addAll(fwd.cutsUs)
+        cuts.addAll(fwd.cutsUs); balls.addAll(fwd.balls); camera.addAll(fwd.camera)
 
         // --- trás (blocos de 4 s) ---
         val first = initFrame
-        if (first != null && t0Us > 0) {
+        if (first != null && t0Us > rangeStartUs) {
             val bwd = factory()
             bwd.init(first, box)
             val block = 4_000_000L
             var blockEnd = t0Us
-            while (blockEnd > 0) {
+            while (blockEnd > rangeStartUs) {
                 if (cancelled()) throw TrackingCancelled()
-                val blockStart = (blockEnd - block).coerceAtLeast(0L)
+                val blockStart = (blockEnd - block).coerceAtLeast(rangeStartUs)
                 val frames = ArrayList<AFrame>()
                 source.frames(blockStart, blockEnd) { f -> if (f.ptsUs < blockEnd && f.ptsUs != t0Us) frames.add(f); true }
                 var k = 0
@@ -67,6 +70,7 @@ class TrackingPipeline(
                 blockEnd = blockStart
                 onProgress((0.6f + 0.4f * (1f - blockEnd.toFloat() / t0Us)).coerceIn(0f, 1f))
             }
+            balls.addAll(bwd.balls); camera.addAll(bwd.camera)
         }
         onProgress(1f)
         return TrackSmoother.smooth(samples, cuts.distinct().sorted().toLongArray(), source.info.frameUs)
