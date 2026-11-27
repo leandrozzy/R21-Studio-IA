@@ -1,5 +1,5 @@
 # Testes
-`./gradlew :app:testDebugUnitTest` (JVM, determinísticos):
+`./gradlew :app:testDebugUnitTest` (JVM, determinísticos). Inclui, além dos testes abaixo: `TargetTrackerTest` (oclusão, saída do quadro, corte de cena, identidade com uniformes diferentes, movimento de câmera nos dois passes), `YoloxCodecTest`, `MusicAnalyzerTest`, `AudioMixTest`, `MomentTest`, `DirectorTest`, `TimelineTest`, `PlanRendererTimelineTest`.
 - **Rastreador** (`PlayerTrackerTest`) em vídeo sintético com pan de câmera, distrator de uniforme diferente, oclusão total e corte de cena: IoU médio ≈ 0,94, cobertura 240/240, trecho para trás IoU ≈ 0,94, marcador some sob oclusão total, 0 trocas de identidade, corte detectado no quadro exato.
 - **Áudio** (`SynthTest`): 4 estilos, tamanho exato, sem clipping, não silencioso, determinístico.
 - **Domínio** (`DomainTest`): enquadramento (fit/crop/seguir), mapeamento de coordenadas, interpolação sem atravessar cortes/lacunas, suavização e rampas, cache binário, regras do marcador, JSON de configuração, tamanhos de saída, 18 presets/catálogo, regras do gerador de textos.

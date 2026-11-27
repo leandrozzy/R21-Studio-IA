@@ -1,4 +1,6 @@
 # Status
+**Editor Autônomo (Prompt 02)**: implementado (código + testes JVM). Não executado em aparelho. Ver AUTONOMOUS_EDITOR.md e KNOWN_LIMITATIONS.md.
+
 | Item | Estado |
 |---|---|
 | Importação, seleção (toque/caixa), lote | Implementado (compilado; não testado em aparelho) |

@@ -59,6 +59,7 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val vm: StudioViewModel by viewModels()
+    private val autoVm: br.r21.studio.ui.AutoViewModel by viewModels()
     private var pendingNav by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,7 +67,7 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
         setContent {
             val s by R21App.instance.prefs.settings.collectAsState(initial = br.r21.studio.data.Settings())
-            R21Theme(s.theme) { Surface(Modifier.fillMaxSize()) { Root(vm, pendingNav) { pendingNav = false } } }
+            R21Theme(s.theme) { Surface(Modifier.fillMaxSize()) { Root(vm, autoVm, pendingNav) { pendingNav = false } } }
         }
     }
 
@@ -87,7 +88,7 @@ class MainActivity : ComponentActivity() {
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
 @Composable
-private fun Root(vm: StudioViewModel, goStudio: Boolean, consumed: () -> Unit) {
+private fun Root(vm: StudioViewModel, autoVm: br.r21.studio.ui.AutoViewModel, goStudio: Boolean, consumed: () -> Unit) {
     val nav = rememberNavController()
     val tabs = listOf(Tab("home", "Início", Icons.Default.Home), Tab("projects", "Projetos", Icons.Default.ViewList), Tab("studio", "Estúdio", Icons.Default.Movie),
         Tab("library", "Biblioteca", Icons.Default.VideoLibrary), Tab("settings", "Ajustes", Icons.Default.Settings))
@@ -102,7 +103,12 @@ private fun Root(vm: StudioViewModel, goStudio: Boolean, consumed: () -> Unit) {
     }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             NavHost(nav, startDestination = "home") {
-                composable("home") { HomeScreen(vm, onNew = { nav.navigate("studio") }, onBatch = { nav.navigate("studio") }, onProjects = { nav.navigate("projects") }, onOpen = { nav.navigate("job/$it") }) }
+                composable("home") { HomeScreen(vm, onNew = { nav.navigate("studio") }, onBatch = { nav.navigate("studio") }, onProjects = { nav.navigate("projects") }, onOpen = { nav.navigate("job/$it") }, onAuto = { nav.navigate("auto") }) }
+                composable("auto") { br.r21.studio.ui.AutoHomeScreen(onNew = { nav.navigate("auto/new") }, onSetup = { nav.navigate("auto/setup/$it") }, onOpen = { nav.navigate("auto/project/$it") }, onBack = { nav.popBackStack() }) }
+                composable("auto/new") { br.r21.studio.ui.AutoNewProjectScreen(autoVm, onCreated = { id -> nav.navigate("auto/project/$id") { popUpTo("auto") } }, onSetup = { nav.navigate("auto/setup/$it") }, onBack = { nav.popBackStack() }) }
+                composable("auto/setup/{tab}", listOf(navArgument("tab") { type = NavType.IntType })) { be -> br.r21.studio.ui.AutoSetupScreen(be.arguments?.getInt("tab") ?: 0, onAddRef = { nav.navigate("auto/ref") }, onBack = { nav.popBackStack() }) }
+                composable("auto/ref") { br.r21.studio.ui.AutoReferenceScreen { nav.popBackStack() } }
+                composable("auto/project/{id}", listOf(navArgument("id") { type = NavType.LongType })) { be -> br.r21.studio.ui.AutoProjectScreen(be.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() }, onHome = { nav.navigate("auto") }) }
                 composable("studio") { StudioScreen(vm, onSelect = { nav.navigate("select/$it") }, onGenerated = { nav.navigate("projects") { popUpTo("home") } }, onAthletes = { nav.navigate("athletes") }) }
                 composable("projects") { ProjectsScreen(onOpen = { nav.navigate("job/$it") }, onReselect = { nav.navigate("reselect/$it") }) }
                 composable("library") { LibraryScreen(vm) { nav.navigate("studio") } }

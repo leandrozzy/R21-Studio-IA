@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 class R21App : Application() {
     lateinit var db: AppDb; private set
     lateinit var prefs: Prefs; private set
+    lateinit var autoPrefs: br.r21.studio.auto.AutoPrefs; private set
     val dao: R21Dao get() = db.dao()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -25,6 +26,7 @@ class R21App : Application() {
         Fonts.init(this)
         db = AppDb.get(this)
         prefs = Prefs(this)
+        autoPrefs = br.r21.studio.auto.AutoPrefs(this)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Fila de renderização", NotificationManager.IMPORTANCE_LOW)
         )

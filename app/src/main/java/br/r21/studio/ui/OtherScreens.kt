@@ -77,7 +77,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-fun HomeScreen(vm: StudioViewModel, onNew: () -> Unit, onBatch: () -> Unit, onProjects: () -> Unit, onOpen: (Long) -> Unit) {
+fun HomeScreen(vm: StudioViewModel, onNew: () -> Unit, onBatch: () -> Unit, onProjects: () -> Unit, onOpen: (Long) -> Unit, onAuto: () -> Unit = {}) {
     val ctx = LocalContext.current
     val jobs by R21App.instance.dao.jobs().collectAsState(initial = emptyList())
     val active = jobs.count { it.status in JobStatus.ACTIVE || it.status == JobStatus.PRONTO }
@@ -88,6 +88,7 @@ fun HomeScreen(vm: StudioViewModel, onNew: () -> Unit, onBatch: () -> Unit, onPr
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("R21 STUDIO IA", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
         Text("Seu vídeo bruto vira um vídeo profissional. Tudo é gerado no próprio celular, sem internet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(onClick = onAuto, modifier = Modifier.fillMaxWidth().height(72.dp), shape = RoundedCornerShape(16.dp), colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFFFFC53D), contentColor = Color.Black)) { Text("EDIÇÃO AUTÔNOMA", style = MaterialTheme.typography.titleLarge) }
         Button(onClick = { pickOne.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth().height(72.dp), shape = RoundedCornerShape(16.dp)) { Text("NOVO VÍDEO", style = MaterialTheme.typography.titleLarge) }
         OutlinedButton(onClick = { pick.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(16.dp)) { Text("EDITAR EM LOTE", style = MaterialTheme.typography.titleMedium) }
         Section("Status") {
